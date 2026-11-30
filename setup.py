@@ -292,6 +292,40 @@ def install_codex_agent(
     return True
 
 
+def build_copilot_agent_md(content: str) -> str:
+    """Returns agent.md with the source marker added and the frontmatter's model line removed."""
+    if not content.startswith("---\n"):
+        return FileSystemManager.SIGNATURE_COMMENT + content
+    lines = content.split("\n")
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), len(lines))
+    frontmatter = [line for line in lines[1:end] if not line.startswith("model:")]
+    return "\n".join(["---", "# source: agent-workflows", *frontmatter, *lines[end:]])
+
+
+def install_copilot_agent(
+    agent_folder: Path,
+    target: Path,
+    repo_dir: Path,
+    fs_manager: FileSystemManager,
+    force: bool = False,
+) -> bool:
+    """Generates a Copilot agent file without a model line, so Copilot picks the model."""
+    if target.exists() or target.is_symlink():
+        if not force and not fs_manager.is_managed_target(target, repo_dir):
+            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
+            return False
+        fs_manager.clean_target(target)
+
+    try:
+        content = (agent_folder / "agent.md").read_text(encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(build_copilot_agent_md(content), encoding="utf-8")
+    except OSError as err:
+        raise WorkflowSetupError(f"Failed to write Copilot agent {target}: {err}")
+    Console.success("Generated", target.name)
+    return True
+
+
 GEMINI_AGENT_TOOLS = (
     "read_file",
     "edit_file",
@@ -301,7 +335,6 @@ GEMINI_AGENT_TOOLS = (
     "search_web",
 )
 GEMINI_VALID_MODELS = {"inherit", "flash_lite", "flash", "pro"}
-GEMINI_MODEL_MAP = {"sonnet": "flash"}
 
 
 def yaml_string(value: str) -> str:
@@ -326,7 +359,7 @@ def yaml_string(value: str) -> str:
 
 
 def build_gemini_agent_md(name: str, metadata: Dict[str, str], body: str) -> str:
-    """Builds an Antigravity agent.md with explicit tool permissions and mapped model."""
+    """Builds an Antigravity agent.md with explicit tool permissions and a native model, if any."""
     agent_name = metadata.get("name") or name
     description = yaml_string(metadata.get("description", ""))
     lines = [
@@ -334,10 +367,9 @@ def build_gemini_agent_md(name: str, metadata: Dict[str, str], body: str) -> str
         f"name: {agent_name}",
         f"description: {description}",
     ]
-    raw_model = metadata.get("model", "").strip()
-    mapped_model = GEMINI_MODEL_MAP.get(raw_model, raw_model)
-    if mapped_model in GEMINI_VALID_MODELS:
-        lines.append(f"model: {mapped_model}")
+    model = metadata.get("model", "").strip()
+    if model in GEMINI_VALID_MODELS:
+        lines.append(f"model: {model}")
     lines.extend([
         "subagent: true",
         "mainAgent: false",
@@ -393,6 +425,8 @@ def install_agent(
     name = agent_folder.name
     if target.file_suffix == ".toml":
         return install_codex_agent(agent_folder, target.path / f"{name}.toml", repo_dir, fs_manager, force=force)
+    if target.name == "copilot":
+        return install_copilot_agent(agent_folder, target.path / f"{name}{target.file_suffix}", repo_dir, fs_manager, force=force)
     if target.name == "gemini":
         return install_gemini_agent(agent_folder, target.path / name, repo_dir, fs_manager, force=force)
     if not target.file_suffix:

@@ -28,16 +28,12 @@ class SkillFrontmatterTest(unittest.TestCase):
 
 
 class AgentFrontmatterTest(unittest.TestCase):
-    def test_light_agent_is_orchestrate_step_on_sonnet(self):
-        fs = setup.FileSystemManager()
-        loaded = {}
-        for name in ("orchestrate-step", "orchestrate-step-light"):
-            meta, body = fs.load_frontmatter(ROOT / "agents" / name / "agent.md")
-            self.assertEqual(meta.get("name"), name)
-            loaded[name] = (meta, body)
-        self.assertEqual(loaded["orchestrate-step"][1], loaded["orchestrate-step-light"][1])
-        self.assertNotIn("model", loaded["orchestrate-step"][0])
-        self.assertEqual(loaded["orchestrate-step-light"][0].get("model"), "sonnet")
+    def test_orchestrate_step_is_the_only_agent_and_runs_on_opus(self):
+        agents = sorted(path.name for path in (ROOT / "agents").iterdir() if path.is_dir())
+        self.assertEqual(agents, ["orchestrate-step"])
+        meta, _ = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "orchestrate-step" / "agent.md")
+        self.assertEqual(meta.get("name"), "orchestrate-step")
+        self.assertEqual(meta.get("model"), "opus")
 
 
 class OrchestrateCoreBudgetTest(unittest.TestCase):
