@@ -5,15 +5,9 @@ description: Investigate an issue to identify its root cause with evidence befor
 
 # Root Cause Analysis
 
-Objective investigation to identify the definitive trigger of an issue using evidence-based reasoning.
+Investigate objectively to identify the definitive trigger of an issue using evidence-based reasoning. Do not propose or apply fixes until the root cause is confirmed by evidence.
 
-## Mission
-Uncover the "How" and "Why" of the problem. Do not propose fixes or plans until the root cause is confirmed by evidence.
-
-## Principles
-- **Zero Assumptions**: Validate the entire logic path from entry to failure.
-- **Evidence-First**: Support every conclusion with code, logs, or state observations.
-- **Deep Trace**: Look beyond the symptom to find the systemic cause.
-
-## Outcome
-Identify the **Definitive Root Cause** and the **Evidence Chain** leading to it. Wait for user approval before proceeding to any solution. Create a file only when requested.
+1. **Reproduce & Scope**: Record the observed symptom, expected behavior, and exact reproduction steps or failing signal (test, error, log). If the issue is not reproducible locally, state what evidence is present and what is missing.
+2. **Form & Falsify Hypotheses**: Enumerate competing plausible hypotheses (including recent changes or history when relevant) and actively test and falsify them against code paths, logs, or runtime state rather than stopping at the first plausible explanation.
+3. **Trace the Causal Chain**: Trace end-to-end from trigger to failure with concrete file/line, log, or state citations, separating the underlying root cause from contributing factors and downstream symptoms.
+4. **Report & Gate**: Present the **Definitive Root Cause** and the **Evidence Chain**—explicitly distinguishing verified observations from inferences, and listing ruled-out hypotheses and remaining unknowns. Stay read-only and wait for user approval before proposing or applying fixes. Create a file only when requested.

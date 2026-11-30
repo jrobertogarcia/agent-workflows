@@ -11,7 +11,7 @@ description: Close out a ticket's loose ends after its pull requests merge: inve
    gh pr view <pr> --json state,url,headRefName,headRefOid,files,closingIssuesReferences
    ```
    Act on `MERGED` and `CLOSED` (`CLOSED` means not shipped). List `OPEN` PRs as "skipped: still open".
-3. **Inventory (read-only)**: Collect follow-ups from the ticket (description, comments, links, status); each PR (body, unresolved review threads, deferred or follow-up comments, `## Out of scope` or follow-up lines); docs naming a touched file (`rg` in the checkout over the PR's files); and, when `~/.agent-workflows/<repo>/<head branch>/` exists, the handover `Follow-ups`, `roadblocks.md`, `review.md` defer lines, and report `## Out of scope` lines (skip silently when absent). Read only through `gh` view and list, `gh api` GET, and the ticket tools' read calls.
+3. **Inventory (read-only)**: Collect follow-ups from the ticket (description, comments, links, status); each PR (body, unresolved review threads, deferred or follow-up comments, `## Out of scope` or follow-up lines); docs naming a touched file (`rg` in the checkout over the PR's files); and, when `~/.agent-workflows/<repo>/<head branch>/` exists, the handover `Follow-ups`, `Rollout & Telemetry` (when present), `roadblocks.md`, `review.md` defer lines, and report `## Out of scope` lines (skip silently when absent). **Rollout & Telemetry (conditional)**: when merged PRs introduce migrations, feature flags, or production telemetry/alerts (per the PR body, handover, or ticket), also inventory pending post-merge rollout steps, flag-cleanup tasks, or telemetry/alert verification checks as follow-ups; skip when the change has no rollout or telemetry footprint. Read only through `gh` view and list, `gh api` GET, and the ticket tools' read calls.
 4. **Classify**: Give each item one kind:
    - `repo-edit`: a change to files in a repo.
    - `ticket-edit`: an edit to an existing ticket, only one the human reported or is assigned (check with `gh api user` or the Jira user-info tool); otherwise `draft`.
@@ -21,7 +21,7 @@ description: Close out a ticket's loose ends after its pull requests merge: inve
    - `leave`: nothing to do.
 
    Write ticket text to match the 2-3 most recent sibling tickets in the project or repo. With no reachable system the item becomes a `draft`.
-5. **Verify Premises**: Before the gate, check each item's premise against the sources once, inline. Drop or rewrite an item whose premise fails or whose action is not the smallest, as `leave` with the reason. When a check cannot be made, mark "premise unverified".
+5. **Verify Premises**: Before the gate, check each item's premise against the sources once, inline — including whether any inventoried rollout step, feature-flag cleanup, or telemetry/alert verification is already completed or verified (classifying completed items as `leave` with the reason, and pending ones as `ticket-new`, `ticket-edit`, or `draft`). Drop or rewrite an item whose premise fails or whose action is not the smallest, as `leave` with the reason. When a check cannot be made, mark "premise unverified".
 6. **Gate**: Print `## Links` (ticket, PRs, missing links), then each item as `C<n>: <kind> — <source> — <action>` with destination, premise verdict, and the exact `Text:`, plus the skipped OPEN PRs. With no items, say "nothing to close out" and stop. Replies:
    - `approve`: everything except `ticket-edit`, `ticket-new`, and `branch` (the gate says so).
    - `approve C<n>[, C<m>]`: exactly those; an unknown number stops and is named.
