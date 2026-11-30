@@ -569,8 +569,8 @@ class AgentInstallTests(SetupTestCase):
     def test_unmanaged_agent_collision_skipped_without_force(self):
         self.add_skills()
         self.add_agent()
-        config = self.make_home(["claude", "codex"])
-        collisions = [self.agent_path(config, "claude"), self.agent_path(config, "codex")]
+        config = self.make_home(["claude", "codex", "copilot"])
+        collisions = [self.agent_path(config, host) for host in ("claude", "codex", "copilot")]
         for collision in collisions:
             collision.parent.mkdir(parents=True)
             collision.write_text("user-owned", encoding="utf-8")
@@ -584,16 +584,18 @@ class AgentInstallTests(SetupTestCase):
     def test_force_replaces_unmanaged_agent_collision(self):
         self.requires_symlink_support()
         self.add_skills()
-        agent_dir = self.add_agent()
-        config = self.make_home(["claude", "codex"])
-        collisions = [self.agent_path(config, "claude"), self.agent_path(config, "codex")]
+        agent_dir = self.add_agent(model="opus")
+        config = self.make_home(["claude", "codex", "copilot"])
+        collisions = [self.agent_path(config, host) for host in ("claude", "codex", "copilot")]
         for collision in collisions:
             collision.parent.mkdir(parents=True)
             collision.write_text("user-owned", encoding="utf-8")
 
         self.link(config, force=True)
 
-        claude_agent, codex_agent = collisions
+        claude_agent, codex_agent, copilot_agent = collisions
+        self.assertTrue(self.fs.is_managed_target(copilot_agent, self.repo_dir))
+        self.assertNotIn("model:", copilot_agent.read_text(encoding="utf-8"))
         self.assertTrue(claude_agent.is_symlink())
         self.assert_same_path(claude_agent.resolve(), agent_dir / "agent.md")
         self.assertTrue(self.fs.is_managed_target(codex_agent, self.repo_dir))
@@ -625,6 +627,91 @@ class AgentInstallTests(SetupTestCase):
         for host in ("claude", "gemini", "copilot"):
             self.assertEqual(list(self.agent_dir(config, host).iterdir()), [])
 
+    def test_non_claude_hosts_install_orchestrate_step_without_model(self):
+        self.add_skills()
+        self.add_agent(description="Run one step", model="opus")
+        config = self.make_home()
+
+        self.link(config)
+
+        claude_meta, _ = self.fs.load_frontmatter(self.agent_path(config, "claude"))
+        self.assertEqual(claude_meta.get("model"), "opus")
+        gemini_meta, _ = self.fs.load_frontmatter(self.agent_path(config, "gemini") / "agent.md")
+        self.assertNotIn("model", gemini_meta)
+
+        copilot_agent = self.agent_path(config, "copilot")
+        self.assertTrue(copilot_agent.is_file())
+        self.assertFalse(copilot_agent.is_symlink())
+        self.assertTrue(self.fs.is_managed_target(copilot_agent, self.repo_dir))
+        content = copilot_agent.read_text(encoding="utf-8")
+        self.assertTrue(content.startswith("---\n"))
+        self.assertNotIn("model:", content)
+        copilot_meta, copilot_body = self.fs.load_frontmatter(copilot_agent)
+        self.assertEqual(copilot_meta.get("description"), "Run one step")
+        self.assertEqual(copilot_body.strip(), "# Agent\n\nBody text")
+
+        codex_text = self.agent_path(config, "codex").read_text(encoding="utf-8")
+        if tomllib is not None:
+            self.assertNotIn("model", tomllib.loads(codex_text))
+        else:
+            self.assertNotIn("model", codex_text)
+
+    def test_build_copilot_agent_md_strips_only_frontmatter_model(self):
+        with self.subTest(case="no model"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("---\nname: a\n---\n\nBody\n"),
+                "---\n# source: agent-workflows\nname: a\n---\n\nBody\n",
+            )
+        with self.subTest(case="model in body"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("---\nname: a\nmodel: opus\n---\n\nmodel: keep\n"),
+                "---\n# source: agent-workflows\nname: a\n---\n\nmodel: keep\n",
+            )
+        with self.subTest(case="crlf"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("---\r\nname: a\r\nmodel: opus\r\n---\r\n\r\nBody\r\n"),
+                "---\r\n# source: agent-workflows\r\nname: a\r\n---\r\n\r\nBody\r\n",
+            )
+        with self.subTest(case="no frontmatter"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("Body\nmodel: keep\n"),
+                setup.FileSystemManager.SIGNATURE_COMMENT + "Body\nmodel: keep\n",
+            )
+
+    def test_copilot_agent_replaces_previous_managed_symlink(self):
+        self.requires_symlink_support()
+        self.add_skills()
+        agent_dir = self.add_agent(model="opus")
+        config = self.make_home(["copilot"])
+        target = self.agent_path(config, "copilot")
+        target.parent.mkdir(parents=True)
+        os.symlink(agent_dir / "agent.md", target)
+
+        self.link(config)
+
+        self.assertFalse(target.is_symlink())
+        self.assertTrue(self.fs.is_managed_target(target, self.repo_dir))
+        self.assertNotIn("model:", target.read_text(encoding="utf-8"))
+
+        self.unlink(config)
+
+        self.assertFalse(target.exists())
+
+    def test_relink_removes_deleted_light_agent_from_every_host(self):
+        self.add_skills()
+        self.add_agent()
+        light = self.add_agent(name="orchestrate-step-light", model="sonnet")
+        config = self.make_home()
+
+        self.link(config)
+        self.fs.clean_target(light)
+        self.link(config)
+
+        for host in self.HOST_PARENTS:
+            with self.subTest(host=host):
+                names = sorted(item.name for item in self.agent_dir(config, host).iterdir())
+                self.assertEqual(names, [self.agent_path(config, host).name])
+
     def test_gemini_agent_md_sets_permissions_and_preserves_body(self):
         self.add_skills()
         self.add_agent(description="Run one step", body="# Agent\n\nBody text\n")
@@ -654,23 +741,13 @@ class AgentInstallTests(SetupTestCase):
         self.assertNotIn("model", metadata)
         self.assertEqual(body.strip(), "# Agent\n\nBody text")
 
-    def test_gemini_agent_md_maps_sonnet_to_flash_and_handles_other_models(self):
-        self.add_skills()
-        self.add_agent(name="orchestrate-step-light", description="Light step", model="sonnet")
-        config = self.make_home(["gemini"])
-
-        self.link(config)
-
-        installed = self.agent_dir(config, "gemini") / "orchestrate-step-light" / "agent.md"
-        metadata, _ = self.fs.load_frontmatter(installed)
-        self.assertEqual(metadata["model"], "flash")
-
+    def test_gemini_agent_md_keeps_native_models_and_drops_others(self):
         for native in ("inherit", "flash_lite", "flash", "pro"):
             with self.subTest(model=native):
                 rendered = setup.build_gemini_agent_md("agent", {"description": "Desc", "model": native}, "Body")
                 self.assertIn(f"\nmodel: {native}\n", rendered)
 
-        for dropped in ("opus", "", "   "):
+        for dropped in ("opus", "sonnet", "", "   "):
             with self.subTest(model=dropped):
                 rendered = setup.build_gemini_agent_md("agent", {"description": "Desc", "model": dropped}, "Body")
                 self.assertNotIn("\nmodel:", rendered)

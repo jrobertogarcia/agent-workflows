@@ -60,16 +60,16 @@ Pass `--ref <tag>` to install a specific release instead, for example to roll ba
 
 If you installed with `link` from a development checkout, switch over once: run `python3 setup.py unlink` from that checkout, then `python3 setup.py install`. run `unlink` from the old checkout before pulling this change; if you already pulled, delete the agent-workflows symlinks in `~/.codex/skills` by hand (leave Codex's own `.system` entry). To link a checkout directly instead (for development), use `python3 setup.py link`.
 
-For each host whose config directory already exists, `install` and `link` install every skill and the `orchestrate-step` and `orchestrate-step-light` agents that `orchestrate` dispatches to:
+For each host whose config directory already exists, `install` and `link` install every skill and the `orchestrate-step` agent that `orchestrate` dispatches to:
 
 | Host | Skills | Agents |
 | :--- | :--- | :--- |
 | Claude Code | `~/.claude/skills/` | `~/.claude/agents/<name>.md` |
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/<name>/` (generated) |
-| Copilot | `~/.copilot/skills/` | `~/.copilot/agents/<name>.agent.md` |
+| Copilot | `~/.copilot/skills/` | `~/.copilot/agents/<name>.agent.md` (generated) |
 | Codex | `~/.agents/skills/` | `~/.codex/agents/<name>.toml` (generated) |
 
-`orchestrate-step-light` sets `model: sonnet`, a Claude Code alias. Antigravity's generated `agent.md` maps `sonnet` to `flash` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file drops `model`. On Copilot, which model it runs on depends on the host; a host that rejects an unrecognised `model` may not load `orchestrate-step-light`, and orchestrate then halts at the first light step.
+`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model.
 
 Skills are symlinked, or copied where symlinks fail. Existing entries this repository did not create are skipped unless you pass `--force`:
 

@@ -268,6 +268,16 @@ def build_codex_agent_toml(name: str, metadata: Dict[str, str], body: str) -> st
     )
 
 
+def clear_generated_target(target: Path, repo_dir: Path, fs_manager: FileSystemManager, force: bool) -> bool:
+    """Removes a managed (or, with force, any) existing target; returns False when an unmanaged one is kept."""
+    if target.exists() or target.is_symlink():
+        if not force and not fs_manager.is_managed_target(target, repo_dir):
+            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
+            return False
+        fs_manager.clean_target(target)
+    return True
+
+
 def install_codex_agent(
     agent_folder: Path,
     target: Path,
@@ -276,11 +286,8 @@ def install_codex_agent(
     force: bool = False,
 ) -> bool:
     """Generates a Codex agent TOML file; it is a copy because the source marker must live in the file."""
-    if target.exists() or target.is_symlink():
-        if not force and not fs_manager.is_managed_target(target, repo_dir):
-            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
-            return False
-        fs_manager.clean_target(target)
+    if not clear_generated_target(target, repo_dir, fs_manager, force):
+        return False
 
     metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
     try:
@@ -288,6 +295,39 @@ def install_codex_agent(
         target.write_text(build_codex_agent_toml(agent_folder.name, metadata, body), encoding="utf-8")
     except OSError as err:
         raise WorkflowSetupError(f"Failed to write Codex agent {target}: {err}")
+    Console.success("Generated", target.name)
+    return True
+
+
+def build_copilot_agent_md(content: str) -> str:
+    """Returns agent.md with the source marker added and the frontmatter's model line removed."""
+    lines = content.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return FileSystemManager.SIGNATURE_COMMENT + content
+    # Match the input's line ending so CRLF frontmatter stays well-formed.
+    newline = lines[0][len(lines[0].rstrip("\r\n")):] or "\n"
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), len(lines))
+    frontmatter = [line for line in lines[1:end] if not line.startswith("model:")]
+    return "".join([lines[0], "# source: agent-workflows" + newline, *frontmatter, *lines[end:]])
+
+
+def install_copilot_agent(
+    agent_folder: Path,
+    target: Path,
+    repo_dir: Path,
+    fs_manager: FileSystemManager,
+    force: bool = False,
+) -> bool:
+    """Generates a Copilot agent file without a model line, so Copilot picks the model."""
+    if not clear_generated_target(target, repo_dir, fs_manager, force):
+        return False
+
+    try:
+        content = (agent_folder / "agent.md").read_text(encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(build_copilot_agent_md(content), encoding="utf-8")
+    except OSError as err:
+        raise WorkflowSetupError(f"Failed to write Copilot agent {target}: {err}")
     Console.success("Generated", target.name)
     return True
 
@@ -301,7 +341,6 @@ GEMINI_AGENT_TOOLS = (
     "search_web",
 )
 GEMINI_VALID_MODELS = {"inherit", "flash_lite", "flash", "pro"}
-GEMINI_MODEL_MAP = {"sonnet": "flash"}
 
 
 def yaml_string(value: str) -> str:
@@ -326,7 +365,7 @@ def yaml_string(value: str) -> str:
 
 
 def build_gemini_agent_md(name: str, metadata: Dict[str, str], body: str) -> str:
-    """Builds an Antigravity agent.md with explicit tool permissions and mapped model."""
+    """Builds an Antigravity agent.md with explicit tool permissions and a native model, if any."""
     agent_name = metadata.get("name") or name
     description = yaml_string(metadata.get("description", ""))
     lines = [
@@ -334,10 +373,9 @@ def build_gemini_agent_md(name: str, metadata: Dict[str, str], body: str) -> str
         f"name: {agent_name}",
         f"description: {description}",
     ]
-    raw_model = metadata.get("model", "").strip()
-    mapped_model = GEMINI_MODEL_MAP.get(raw_model, raw_model)
-    if mapped_model in GEMINI_VALID_MODELS:
-        lines.append(f"model: {mapped_model}")
+    model = metadata.get("model", "").strip()
+    if model in GEMINI_VALID_MODELS:
+        lines.append(f"model: {model}")
     lines.extend([
         "subagent: true",
         "mainAgent: false",
@@ -359,11 +397,8 @@ def install_gemini_agent(
     force: bool = False,
 ) -> bool:
     """Generates an Antigravity agent directory with explicit tool permissions and source marker."""
-    if target.exists() or target.is_symlink():
-        if not force and not fs_manager.is_managed_target(target, repo_dir):
-            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
-            return False
-        fs_manager.clean_target(target)
+    if not clear_generated_target(target, repo_dir, fs_manager, force):
+        return False
 
     metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
     try:
@@ -393,6 +428,8 @@ def install_agent(
     name = agent_folder.name
     if target.file_suffix == ".toml":
         return install_codex_agent(agent_folder, target.path / f"{name}.toml", repo_dir, fs_manager, force=force)
+    if target.name == "copilot":
+        return install_copilot_agent(agent_folder, target.path / f"{name}{target.file_suffix}", repo_dir, fs_manager, force=force)
     if target.name == "gemini":
         return install_gemini_agent(agent_folder, target.path / name, repo_dir, fs_manager, force=force)
     if not target.file_suffix:
