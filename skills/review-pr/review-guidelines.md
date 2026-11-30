@@ -61,12 +61,12 @@ Sections 3 through 7 are conditional: skip any whose subject this diff does not 
 
 ### 📝 Review Feedback Format
 
-Raise every finding that improves the PR: `🔴 Critical` and `🟠 Important` as `comment`, `🟡 Suggestion` as an `ask` the author can decline, and `💡 Nitpick` as one general note per category (such as code comments), not one thread per line. Use `skip` only for findings that do not improve the PR, listed with the reason.
+Raise a finding only if a reasonable author would change the code in response, or it affects behavior, correctness, or where a future change lands. `🔴 Critical` and `🟠 Important` are a `comment`; `🟡 Suggestion` and a single-line `💡 Nitpick` are an `ask` or `comment` on that line. Use one general note (first occurrence or the review body) only for a category-wide nitpick or the same nitpick on 3 or more lines. Findings below the bar are `skip`, listed under "For you" with the reason.
 
 For each issue found, provide:
 - **Severity**: 
   - 🔴 **Critical** (Blocks release; causes severe bugs, resource leaks, or architectural degradation)
-  - 🟠 **Important** (Raised; blocks if it produces a wrong result in a reachable case, does not block if only the structure will force a future change to be made in the wrong place)
+  - 🟠 **Important** (Raised; a behavior change, a wrong result in a reachable case, or structure that will force a future change to be made in the wrong place. Blocks only if it produces a wrong result in a reachable case.)
   - 🟡 **Suggestion** (Non-blocking; correct and comprehensible as written, and adopting it would change form only, not behavior or where a future change lands; includes an out-of-date description or other non-behavioral issue)
   - 💡 **Nitpick** (Non-blocking; minor style suggestions or opinions)
 - **Location**: File and line number
@@ -78,11 +78,10 @@ For each issue found, provide:
 
 ### 🚦 Unified Verdict Rules
 Evaluate all documented findings to recommend a single final verdict (the reviewer casts it):
-* **REQUEST CHANGES (FAIL)**: If there is any `🔴 Critical` finding, a behavior defect, a failing required check, or a change that cannot be followed from the diff itself. `🟠 Important` findings about structure alone are raised but do not block on their own.
+* **REQUEST CHANGES (FAIL)**: If there is any `🔴 Critical` finding, a wrong result in a reachable case, a failing required check, or a change that cannot be followed from the diff itself. `🟠 Important` findings that change behavior without a wrong result, or concern structure alone, are raised but do not block on their own.
 * **APPROVE (PASS)**: Otherwise.
 
 ### 🎭 Review Tone
 - Write comments to a colleague who is not present: be constructive, not critical. Explain WHY, in the same sentence as the finding.
-- Acknowledge good practices.
 - Focus on the code, not the person.
 - Drafting rules (wording, fenced form, review body, links) live in step 5 of SKILL.md.
