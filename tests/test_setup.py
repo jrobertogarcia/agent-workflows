@@ -38,11 +38,12 @@ class SetupTestCase(unittest.TestCase):
         )
         return skill_dir
 
-    def add_agent(self, name="orchestrate-step", description="Test agent", body="# Agent\n\nBody text\n"):
+    def add_agent(self, name="orchestrate-step", description="Test agent", body="# Agent\n\nBody text\n", model=None):
         agent_dir = self.agents_dir / name
         agent_dir.mkdir(parents=True)
+        model_line = f"model: {model}\n" if model is not None else ""
         (agent_dir / "agent.md").write_text(
-            f"---\nname: {name}\ndescription: {description}\n---\n\n{body}",
+            f"---\nname: {name}\ndescription: {description}\n{model_line}---\n\n{body}",
             encoding="utf-8",
         )
         return agent_dir
@@ -623,6 +624,172 @@ class AgentInstallTests(SetupTestCase):
 
         for host in ("claude", "gemini", "copilot"):
             self.assertEqual(list(self.agent_dir(config, host).iterdir()), [])
+
+    def test_gemini_agent_md_sets_permissions_and_preserves_body(self):
+        self.add_skills()
+        self.add_agent(description="Run one step", body="# Agent\n\nBody text\n")
+        config = self.make_home(["gemini"])
+
+        self.link(config)
+
+        installed = self.agent_path(config, "gemini")
+        self.assertTrue(installed.is_dir())
+        self.assertFalse(installed.is_symlink())
+        self.assertTrue((installed / setup.FileSystemManager.MARKER_FILE).exists())
+        self.assertTrue(self.fs.is_managed_target(installed, self.repo_dir))
+
+        content = (installed / "agent.md").read_text(encoding="utf-8")
+        expected = (
+            "---\n"
+            "name: orchestrate-step\n"
+            'description: "Run one step"\n'
+            "subagent: true\n"
+            "mainAgent: false\n"
+            "tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]\n"
+            "---\n\n"
+            "# Agent\n\nBody text\n"
+        )
+        self.assertEqual(content, expected)
+        metadata, body = self.fs.load_frontmatter(installed / "agent.md")
+        self.assertNotIn("model", metadata)
+        self.assertEqual(body.strip(), "# Agent\n\nBody text")
+
+    def test_gemini_agent_md_maps_sonnet_to_flash_and_handles_other_models(self):
+        self.add_skills()
+        self.add_agent(name="orchestrate-step-light", description="Light step", model="sonnet")
+        config = self.make_home(["gemini"])
+
+        self.link(config)
+
+        installed = self.agent_dir(config, "gemini") / "orchestrate-step-light" / "agent.md"
+        metadata, _ = self.fs.load_frontmatter(installed)
+        self.assertEqual(metadata["model"], "flash")
+
+        for native in ("inherit", "flash_lite", "flash", "pro"):
+            with self.subTest(model=native):
+                rendered = setup.build_gemini_agent_md("agent", {"description": "Desc", "model": native}, "Body")
+                self.assertIn(f"\nmodel: {native}\n", rendered)
+
+        for dropped in ("opus", "", "   "):
+            with self.subTest(model=dropped):
+                rendered = setup.build_gemini_agent_md("agent", {"description": "Desc", "model": dropped}, "Body")
+                self.assertNotIn("\nmodel:", rendered)
+
+    def test_gemini_agent_md_escapes_hostile_description_and_handles_empty_body(self):
+        hostile = 'He said "hi" \\ line1\nline2\r\ttab\x01\x7f'
+        rendered = setup.build_gemini_agent_md("fallback-name", {"name": "", "description": hostile}, "   \n  ")
+
+        lines = rendered.splitlines()
+        self.assertEqual(lines[0], "---")
+        self.assertEqual(lines[1], "name: fallback-name")
+        self.assertEqual(
+            lines[2],
+            r'description: "He said \"hi\" \\ line1\nline2\r\ttab\u0001\u007F"',
+        )
+        self.assertEqual(lines[-1], "---")
+        self.assertTrue(rendered.endswith("---\n"))
+        self.assertFalse(rendered.endswith("---\n\n"))
+
+        missing_name = setup.build_gemini_agent_md("fallback-name", {"description": "Plain"}, "")
+        self.assertIn("\nname: fallback-name\n", missing_name)
+        self.assertTrue(missing_name.endswith("---\n"))
+
+    def test_gemini_agent_replaces_existing_managed_symlink(self):
+        self.requires_symlink_support()
+        self.add_skills()
+        agent_dir = self.add_agent()
+        config = self.make_home(["gemini"])
+        gemini_agents = self.agent_dir(config, "gemini")
+        gemini_agents.mkdir(parents=True)
+        target = gemini_agents / "orchestrate-step"
+        os.symlink(agent_dir, target, target_is_directory=True)
+
+        self.link(config)
+
+        self.assertFalse(target.is_symlink())
+        self.assertTrue(target.is_dir())
+        self.assertTrue((target / setup.FileSystemManager.MARKER_FILE).exists())
+        self.assertIn("subagent: true", (target / "agent.md").read_text(encoding="utf-8"))
+
+        # Broken managed symlink pointing into repo_dir is also replaced cleanly.
+        self.fs.clean_target(target)
+        os.symlink(self.repo_dir / "agents" / "missing", target, target_is_directory=True)
+
+        self.link(config)
+
+        self.assertFalse(target.is_symlink())
+        self.assertTrue(target.is_dir())
+        self.assertTrue((target / setup.FileSystemManager.MARKER_FILE).exists())
+        self.assertIn("subagent: true", (target / "agent.md").read_text(encoding="utf-8"))
+
+    def test_unmanaged_gemini_agent_collision_respects_force(self):
+        self.add_skills()
+        self.add_agent()
+
+        # Case 1: unmanaged directory without marker
+        dir_config = self.make_home(["gemini"], home_name="home-dir")
+        dir_collision = self.agent_path(dir_config, "gemini")
+        dir_collision.mkdir(parents=True)
+        (dir_collision / "agent.md").write_text("user-owned-dir", encoding="utf-8")
+
+        output = self.link(dir_config)
+        self.assertIn("Skipped unmanaged existing target", output)
+        self.assertEqual((dir_collision / "agent.md").read_text(encoding="utf-8"), "user-owned-dir")
+        self.assertFalse((dir_collision / setup.FileSystemManager.MARKER_FILE).exists())
+
+        self.link(dir_config, force=True)
+        self.assertTrue(dir_collision.is_dir())
+        self.assertTrue((dir_collision / setup.FileSystemManager.MARKER_FILE).exists())
+        self.assertIn("subagent: true", (dir_collision / "agent.md").read_text(encoding="utf-8"))
+
+        # Case 2: unmanaged regular file at target path
+        file_config = self.make_home(["gemini"], home_name="home-file")
+        file_collision = self.agent_path(file_config, "gemini")
+        file_collision.parent.mkdir(parents=True)
+        file_collision.write_text("user-owned-file", encoding="utf-8")
+
+        output = self.link(file_config)
+        self.assertIn("Skipped unmanaged existing target", output)
+        self.assertTrue(file_collision.is_file())
+        self.assertEqual(file_collision.read_text(encoding="utf-8"), "user-owned-file")
+
+        self.link(file_config, force=True)
+        self.assertTrue(file_collision.is_dir())
+        self.assertTrue((file_collision / setup.FileSystemManager.MARKER_FILE).exists())
+        self.assertIn("subagent: true", (file_collision / "agent.md").read_text(encoding="utf-8"))
+
+    def test_install_gemini_agent_wraps_oserror_in_workflow_setup_error(self):
+        agent_dir = self.add_agent()
+        target = self.root / "gemini-agents" / "orchestrate-step"
+
+        with mock.patch.object(Path, "write_text", side_effect=OSError("disk full")):
+            with self.assertRaises(setup.WorkflowSetupError):
+                setup.install_gemini_agent(agent_dir, target, self.repo_dir, self.fs)
+
+    def test_relink_cleans_orphaned_gemini_agent_directory(self):
+        self.add_skills()
+        self.add_agent(name="orchestrate-step", description="Initial")
+        orphan_source = self.add_agent(name="removed-agent", description="Temporary")
+        config = self.make_home(["gemini"])
+
+        self.link(config)
+        gemini_agents = self.agent_dir(config, "gemini")
+        self.assertTrue((gemini_agents / "orchestrate-step" / "agent.md").is_file())
+        self.assertTrue((gemini_agents / "removed-agent" / "agent.md").is_file())
+
+        # Update active agent and remove orphan from repo, then relink.
+        (self.agents_dir / "orchestrate-step" / "agent.md").write_text(
+            "---\nname: orchestrate-step\ndescription: Updated\n---\n\n# Updated\n",
+            encoding="utf-8",
+        )
+        self.fs.clean_target(orphan_source)
+
+        self.link(config)
+
+        self.assertFalse((gemini_agents / "removed-agent").exists())
+        updated_content = (gemini_agents / "orchestrate-step" / "agent.md").read_text(encoding="utf-8")
+        self.assertIn('description: "Updated"', updated_content)
+        self.assertIn("# Updated", updated_content)
 
 
 class ProjectCompilationTests(SetupTestCase):
