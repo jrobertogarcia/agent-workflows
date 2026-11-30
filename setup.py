@@ -70,38 +70,8 @@ _YAML_FLOAT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)\.[0-9]+")
 _YAML_BLOCK_SCALARS = {"|", "|-", "|+", ">", ">-", ">+"}
 
 
-def _strip_yaml_comment(text: str) -> str:
-    in_single = False
-    in_double = False
-    escaped = False
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if in_double:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_double = False
-        elif in_single:
-            if ch == "'":
-                if i + 1 < len(text) and text[i + 1] == "'":
-                    i += 2
-                    continue
-                in_single = False
-        else:
-            if ch == '"':
-                in_double = True
-            elif ch == "'":
-                in_single = True
-            elif ch == "#" and (i == 0 or text[i - 1] in (" ", "\t")):
-                return text[:i].rstrip()
-        i += 1
-    return text.rstrip()
-
-
-def _split_yaml_key_value(text: str) -> Optional[Tuple[str, str]]:
+def _iter_yaml_unquoted(text: str):
+    """Yields (index, char, nesting_depth) for characters outside YAML single/double quotes."""
     in_single = False
     in_double = False
     escaped = False
@@ -127,52 +97,36 @@ def _split_yaml_key_value(text: str) -> Optional[Tuple[str, str]]:
                 in_double = True
             elif ch == "'":
                 in_single = True
-            elif ch in ("[", "{"):
-                depth += 1
-            elif ch in ("]", "}") and depth > 0:
-                depth -= 1
-            elif ch == ":" and depth == 0 and (i + 1 == len(text) or text[i + 1] in (" ", "\t")):
-                return text[:i].strip(), text[i + 1:].strip()
+            else:
+                if ch in ("]", "}") and depth > 0:
+                    depth -= 1
+                yield i, ch, depth
+                if ch in ("[", "{"):
+                    depth += 1
         i += 1
+
+
+def _strip_yaml_comment(text: str) -> str:
+    for i, ch, _ in _iter_yaml_unquoted(text):
+        if ch == "#" and (i == 0 or text[i - 1] in (" ", "\t")):
+            return text[:i].rstrip()
+    return text.rstrip()
+
+
+def _split_yaml_key_value(text: str) -> Optional[Tuple[str, str]]:
+    for i, ch, depth in _iter_yaml_unquoted(text):
+        if ch == ":" and depth == 0 and (i + 1 == len(text) or text[i + 1] in (" ", "\t")):
+            return text[:i].strip(), text[i + 1:].strip()
     return None
 
 
 def _split_yaml_flow(text: str) -> List[str]:
     parts: List[str] = []
-    in_single = False
-    in_double = False
-    escaped = False
-    depth = 0
     start = 0
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if in_double:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_double = False
-        elif in_single:
-            if ch == "'":
-                if i + 1 < len(text) and text[i + 1] == "'":
-                    i += 2
-                    continue
-                in_single = False
-        else:
-            if ch == '"':
-                in_double = True
-            elif ch == "'":
-                in_single = True
-            elif ch in ("[", "{"):
-                depth += 1
-            elif ch in ("]", "}") and depth > 0:
-                depth -= 1
-            elif ch == "," and depth == 0:
-                parts.append(text[start:i])
-                start = i + 1
-        i += 1
+    for i, ch, depth in _iter_yaml_unquoted(text):
+        if ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
     parts.append(text[start:])
     return parts
 
@@ -951,6 +905,13 @@ def run_git(*args: str) -> str:
         raise WorkflowSetupError(f"git {' '.join(args)} failed: {str(detail).strip()}")
 
 
+def _warn_skipped_entries(skipped: int) -> None:
+    if skipped:
+        Console.warning(
+            f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force."
+        )
+
+
 def install_ref(origin: str, ref: Optional[str], config: AppConfig, fs_manager: FileSystemManager, force: bool = False) -> None:
     """Checks out a release tag (the newest when ref is None) detached in the install directory and links its skills."""
     install_dir = config.install_dir
@@ -986,9 +947,7 @@ def install_ref(origin: str, ref: Optional[str], config: AppConfig, fs_manager: 
             )
         return
 
-    skipped = install_global(install_dir / "skills", config, fs_manager, force=force)
-    if skipped:
-        Console.warning(f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force.")
+    _warn_skipped_entries(install_global(install_dir / "skills", config, fs_manager, force=force))
 
 
 def uninstall_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystemManager) -> None:
@@ -1228,11 +1187,7 @@ def main() -> None:
 
     try:
         if args.command == "link":
-            skipped = install_global(skills_dir, config, fs_manager, force=args.force)
-            if skipped:
-                Console.warning(
-                    f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force."
-                )
+            _warn_skipped_entries(install_global(skills_dir, config, fs_manager, force=args.force))
         elif args.command == "install":
             origin = subprocess.run(
                 ["git", "-C", str(repo_dir), "remote", "get-url", "origin"], capture_output=True, text=True
