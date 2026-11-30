@@ -301,12 +301,14 @@ def install_codex_agent(
 
 def build_copilot_agent_md(content: str) -> str:
     """Returns agent.md with the source marker added and the frontmatter's model line removed."""
-    if not content.startswith("---\n"):
+    lines = content.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
         return FileSystemManager.SIGNATURE_COMMENT + content
-    lines = content.split("\n")
+    # Match the input's line ending so CRLF frontmatter stays well-formed.
+    newline = lines[0][len(lines[0].rstrip("\r\n")):] or "\n"
     end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), len(lines))
     frontmatter = [line for line in lines[1:end] if not line.startswith("model:")]
-    return "\n".join(["---", "# source: agent-workflows", *frontmatter, *lines[end:]])
+    return "".join([lines[0], "# source: agent-workflows" + newline, *frontmatter, *lines[end:]])
 
 
 def install_copilot_agent(

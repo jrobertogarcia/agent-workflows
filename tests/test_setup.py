@@ -667,6 +667,16 @@ class AgentInstallTests(SetupTestCase):
                 setup.build_copilot_agent_md("---\nname: a\nmodel: opus\n---\n\nmodel: keep\n"),
                 "---\n# source: agent-workflows\nname: a\n---\n\nmodel: keep\n",
             )
+        with self.subTest(case="crlf"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("---\r\nname: a\r\nmodel: opus\r\n---\r\n\r\nBody\r\n"),
+                "---\r\n# source: agent-workflows\r\nname: a\r\n---\r\n\r\nBody\r\n",
+            )
+        with self.subTest(case="no frontmatter"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("Body\nmodel: keep\n"),
+                setup.FileSystemManager.SIGNATURE_COMMENT + "Body\nmodel: keep\n",
+            )
 
     def test_copilot_agent_replaces_previous_managed_symlink(self):
         self.requires_symlink_support()
