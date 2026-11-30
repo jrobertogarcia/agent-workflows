@@ -101,6 +101,86 @@ class FrontmatterTests(SetupTestCase):
         self.assertEqual(metadata, {})
         self.assertEqual(body, "")
 
+    def test_load_frontmatter_falls_back_when_closing_delimiter_missing(self):
+        path = self.root / "unclosed.md"
+        raw = "---\nname: unclosed\n# Body without closing delimiter\n"
+        path.write_text(raw, encoding="utf-8")
+
+        metadata, body = self.fs.load_frontmatter(path)
+
+        self.assertEqual(metadata, {})
+        self.assertEqual(body, raw)
+
+    def test_load_frontmatter_parses_nested_maps_lists_scalars_and_comments(self):
+        path = self.root / "rich.md"
+        path.write_text(
+            "---\n"
+            "# leading comment\n"
+            "name: rich-skill\n"
+            'description: "Contains: colons, \\"quotes\\", and # hash"\n'
+            "single_quoted: 'it''s literal \\\\ and # hash'\n"
+            "unquoted_colon: http://example.com:8080/path # trailing comment\n"
+            "\n"
+            "metadata:\n"
+            "  author: team-a\n"
+            "  version: 2\n"
+            "  ratio: 1.5\n"
+            "  enabled: true\n"
+            "  disabled: false\n"
+            "  empty_val: null\n"
+            "  nested:\n"
+            "    key: value\n"
+            "tags:\n"
+            "  - alpha\n"
+            "  - beta\n"
+            "flow_list: [one, \"two, three\", 4, true]\n"
+            "flow_map: {a: 1, b: \"x: y\"}\n"
+            "literal_clip: |\n"
+            "  line one\n"
+            "  line two\n"
+            "literal_strip: |-\n"
+            "  stripped one\n"
+            "  stripped two\n"
+            "folded_clip: >\n"
+            "  hello\n"
+            "  world\n"
+            "\n"
+            "  next para\n"
+            "folded_strip: >-\n"
+            "  compact\n"
+            "  line\n"
+            "---\n\n"
+            "# Body\n",
+            encoding="utf-8",
+        )
+
+        metadata, body = self.fs.load_frontmatter(path)
+
+        self.assertEqual(metadata["name"], "rich-skill")
+        self.assertEqual(metadata["description"], 'Contains: colons, "quotes", and # hash')
+        self.assertEqual(metadata["single_quoted"], "it's literal \\\\ and # hash")
+        self.assertEqual(metadata["unquoted_colon"], "http://example.com:8080/path")
+        self.assertEqual(
+            metadata["metadata"],
+            {
+                "author": "team-a",
+                "version": 2,
+                "ratio": 1.5,
+                "enabled": True,
+                "disabled": False,
+                "empty_val": None,
+                "nested": {"key": "value"},
+            },
+        )
+        self.assertEqual(metadata["tags"], ["alpha", "beta"])
+        self.assertEqual(metadata["flow_list"], ["one", "two, three", 4, True])
+        self.assertEqual(metadata["flow_map"], {"a": 1, "b": "x: y"})
+        self.assertEqual(metadata["literal_clip"], "line one\nline two\n")
+        self.assertEqual(metadata["literal_strip"], "stripped one\nstripped two")
+        self.assertEqual(metadata["folded_clip"], "hello world\nnext para\n")
+        self.assertEqual(metadata["folded_strip"], "compact line")
+        self.assertEqual(body.strip(), "# Body")
+
 
 class ManagedTargetTests(SetupTestCase):
     def test_symlink_into_repo_is_managed(self):
@@ -132,6 +212,45 @@ class ManagedTargetTests(SetupTestCase):
 
         self.assertFalse(self.fs.is_managed_target(target, self.repo_dir))
 
+    def test_symlink_into_other_checkout_is_managed(self):
+        self.requires_symlink_support()
+        other_repo = self.root / "other-checkout"
+        (other_repo / "setup.py").parent.mkdir(parents=True)
+        (other_repo / "setup.py").write_text("# setup\n", encoding="utf-8")
+        other_skill = other_repo / "skills" / "remote-skill"
+        other_skill.mkdir(parents=True)
+        (other_skill / "SKILL.md").write_text("---\nname: remote-skill\n---\n", encoding="utf-8")
+        other_agent = other_repo / "agents" / "orchestrate-step"
+        other_agent.mkdir(parents=True)
+        (other_agent / "agent.md").write_text("---\nname: orchestrate-step\n---\n", encoding="utf-8")
+
+        cases = [
+            ("skill_dir", other_skill, True),
+            ("skill_file", other_skill / "SKILL.md", False),
+            ("agent_dir", other_agent, True),
+            ("agent_file", other_agent / "agent.md", False),
+        ]
+        for label, source, is_dir in cases:
+            with self.subTest(kind=label):
+                target = self.root / f"link-{label}"
+                os.symlink(source, target, target_is_directory=is_dir)
+                self.assertTrue(self.fs.is_managed_target(target, self.repo_dir))
+
+    def test_valid_and_broken_symlink_into_install_dir_is_managed(self):
+        self.requires_symlink_support()
+        install_dir = self.root / "home" / ".local" / "share" / "agent-workflows"
+        installed_skill = install_dir / "skills" / "demo"
+        installed_skill.mkdir(parents=True)
+        (installed_skill / "SKILL.md").write_text("---\nname: demo\n---\n", encoding="utf-8")
+
+        valid_link = self.root / "valid-install-link"
+        os.symlink(installed_skill, valid_link, target_is_directory=True)
+        broken_link = self.root / "broken-install-link"
+        os.symlink(install_dir / "agents" / "gone.md", broken_link)
+
+        self.assertTrue(self.fs.is_managed_target(valid_link, self.repo_dir, install_dir=install_dir))
+        self.assertTrue(self.fs.is_managed_target(broken_link, self.repo_dir, install_dir=install_dir))
+
     def test_directory_marker_is_managed(self):
         target = self.root / "copied-skill"
         target.mkdir()
@@ -150,6 +269,47 @@ class ManagedTargetTests(SetupTestCase):
         target.write_text("---\nsource: agent-workflows\n---\n", encoding="utf-8")
 
         self.assertTrue(self.fs.is_managed_target(target, self.repo_dir))
+
+    def test_source_marker_past_line_five_in_frontmatter_is_managed(self):
+        target = self.root / "long-frontmatter.mdc"
+        target.write_text(
+            "---\n"
+            "name: demo\n"
+            "description: |\n"
+            "  line 1\n"
+            "  line 2\n"
+            "  line 3\n"
+            "  line 4\n"
+            "alwaysApply: false\n"
+            "source: agent-workflows\n"
+            "---\n\n"
+            "# Body\n",
+            encoding="utf-8",
+        )
+
+        self.assertTrue(self.fs.is_managed_target(target, self.repo_dir))
+
+    def test_body_prose_mentioning_source_marker_is_unmanaged(self):
+        with_frontmatter = self.root / "notes-with-fm.md"
+        with_frontmatter.write_text(
+            "---\n"
+            "title: User notes\n"
+            "---\n\n"
+            "The installer tags files with:\n"
+            "source: agent-workflows\n"
+            "<!-- Source: agent-workflows -->\n",
+            encoding="utf-8",
+        )
+        plain_doc = self.root / "notes-plain.md"
+        plain_doc.write_text(
+            "# User notes\n\n"
+            "Mentioning source: agent-workflows in prose.\n"
+            "<!-- Source: agent-workflows -->\n",
+            encoding="utf-8",
+        )
+
+        self.assertFalse(self.fs.is_managed_target(with_frontmatter, self.repo_dir))
+        self.assertFalse(self.fs.is_managed_target(plain_doc, self.repo_dir))
 
     def test_ordinary_user_targets_are_unmanaged(self):
         user_file = self.root / "user.md"
@@ -422,6 +582,36 @@ class GlobalInstallTests(SetupTestCase):
         self.assertTrue((unmanaged / "README.md").exists())
         self.assertEqual(list(codex_skills.iterdir()), [unmanaged])
 
+    def test_install_and_uninstall_global_cursor_and_windsurf_skills(self):
+        self.requires_symlink_support()
+        self.add_skills(count=3)
+        config = self.make_config()
+        (config.home / ".cursor").mkdir(parents=True)
+        (config.home / ".windsurf").mkdir(parents=True)
+
+        self.run_quiet(setup.install_global, self.skills_dir, config, self.fs)
+
+        for host_dir in (".cursor", ".windsurf"):
+            skills_path = config.home / host_dir / "skills"
+            installed = list(skills_path.iterdir())
+            self.assertEqual(len(installed), 3)
+            self.assertTrue(all(item.is_symlink() for item in installed))
+
+        self.run_quiet(setup.uninstall_global, self.skills_dir, config, self.fs)
+
+        for host_dir in (".cursor", ".windsurf"):
+            self.assertEqual(list((config.home / host_dir / "skills").iterdir()), [])
+
+    def test_install_global_skips_cursor_and_windsurf_when_absent(self):
+        self.add_skills(count=2)
+        config = self.make_config()
+        (config.home / ".claude").mkdir(parents=True)
+
+        self.run_quiet(setup.install_global, self.skills_dir, config, self.fs)
+
+        self.assertFalse((config.home / ".cursor").exists())
+        self.assertFalse((config.home / ".windsurf").exists())
+
 
 class AgentInstallTests(SetupTestCase):
     HOST_PARENTS = {
@@ -616,7 +806,8 @@ class AgentInstallTests(SetupTestCase):
                 installed = self.agent_path(config, host)
                 content = installed.read_text(encoding="utf-8")
                 self.assertTrue(content.startswith("---\n"))
-                self.assertIn("description: Run one step", content)
+                meta, _ = self.fs.load_frontmatter(installed)
+                self.assertEqual(meta.get("description"), "Run one step")
                 self.assertTrue(self.fs.is_managed_target(installed, self.repo_dir))
         gemini_agent = self.agent_path(config, "gemini")
         self.assertTrue(gemini_agent.is_dir())
@@ -861,6 +1052,88 @@ class AgentInstallTests(SetupTestCase):
         self.assertIn('description: "Updated"', updated_content)
         self.assertIn("# Updated", updated_content)
 
+    def test_canonical_orchestrate_step_generates_default_and_light_variants_per_host(self):
+        self.requires_symlink_support()
+        self.add_skills(count=2)
+        self.add_agent(name="orchestrate-step", description="Default step", body="# Step\n\nDo work.\n")
+        config = self.make_home()
+
+        self.link(config)
+
+        # Claude: default symlinked (no model), light generated with model: sonnet
+        claude_default = self.agent_dir(config, "claude") / "orchestrate-step.md"
+        claude_light = self.agent_dir(config, "claude") / "orchestrate-step-light.md"
+        self.assertTrue(claude_default.is_symlink())
+        claude_default_meta, _ = self.fs.load_frontmatter(claude_default)
+        self.assertNotIn("model", claude_default_meta)
+        self.assertFalse(claude_light.is_symlink())
+        self.assertTrue(self.fs.is_managed_target(claude_light, self.repo_dir))
+        claude_light_meta, claude_light_body = self.fs.load_frontmatter(claude_light)
+        self.assertEqual(claude_light_meta["name"], "orchestrate-step-light")
+        self.assertEqual(claude_light_meta["model"], "sonnet")
+        self.assertIn("# source: agent-workflows", claude_light.read_text(encoding="utf-8"))
+        self.assertEqual(claude_light_body.strip(), "# Step\n\nDo work.")
+
+        # Gemini: default no model, light model: flash
+        gemini_default_meta, _ = self.fs.load_frontmatter(
+            self.agent_dir(config, "gemini") / "orchestrate-step" / "agent.md"
+        )
+        gemini_light_meta, _ = self.fs.load_frontmatter(
+            self.agent_dir(config, "gemini") / "orchestrate-step-light" / "agent.md"
+        )
+        self.assertNotIn("model", gemini_default_meta)
+        self.assertEqual(gemini_light_meta["name"], "orchestrate-step-light")
+        self.assertEqual(gemini_light_meta["model"], "flash")
+
+        # Copilot: both generated with source marker and no model
+        for variant in ("orchestrate-step", "orchestrate-step-light"):
+            copilot_file = self.agent_dir(config, "copilot") / f"{variant}.agent.md"
+            self.assertFalse(copilot_file.is_symlink())
+            self.assertTrue(self.fs.is_managed_target(copilot_file, self.repo_dir))
+            meta, _ = self.fs.load_frontmatter(copilot_file)
+            self.assertEqual(meta["name"], variant)
+            self.assertNotIn("model", meta)
+            self.assertIn("# source: agent-workflows", copilot_file.read_text(encoding="utf-8"))
+
+        # Codex: default has no model/reasoning effort; light has model_reasoning_effort = "medium" and no model
+        if tomllib is not None:
+            codex_default = tomllib.loads(
+                (self.agent_dir(config, "codex") / "orchestrate-step.toml").read_text(encoding="utf-8")
+            )
+            codex_light = tomllib.loads(
+                (self.agent_dir(config, "codex") / "orchestrate-step-light.toml").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("model", codex_default)
+            self.assertNotIn("model_reasoning_effort", codex_default)
+            self.assertNotIn("model", codex_light)
+            self.assertEqual(codex_light["name"], "orchestrate-step-light")
+            self.assertEqual(codex_light["model_reasoning_effort"], "medium")
+
+    def test_unlink_from_different_checkout_removes_other_checkout_symlinks(self):
+        self.requires_symlink_support()
+        other_repo = self.root / "other-agent-workflows"
+        (other_repo / "setup.py").parent.mkdir(parents=True)
+        (other_repo / "setup.py").write_text("# setup\n", encoding="utf-8")
+        other_skills = other_repo / "skills"
+        other_agents = other_repo / "agents"
+        (other_skills / "demo").mkdir(parents=True)
+        (other_skills / "demo" / "SKILL.md").write_text("---\nname: demo\ndescription: Demo\n---\n", encoding="utf-8")
+        (other_agents / "orchestrate-step").mkdir(parents=True)
+        (other_agents / "orchestrate-step" / "agent.md").write_text(
+            "---\nname: orchestrate-step\ndescription: Step\n---\n", encoding="utf-8"
+        )
+        config = self.make_home(["claude"])
+
+        self.run_quiet(setup.install_global, other_skills, config, self.fs)
+        self.assertTrue((config.home / ".claude" / "skills" / "demo").is_symlink())
+        self.assertTrue((config.home / ".claude" / "agents" / "orchestrate-step.md").is_symlink())
+
+        # Unlink from self.repo_dir (a different checkout)
+        self.unlink(config)
+
+        self.assertEqual(list((config.home / ".claude" / "skills").iterdir()), [])
+        self.assertEqual(list((config.home / ".claude" / "agents").iterdir()), [])
+
 
 class ProjectCompilationTests(SetupTestCase):
     def test_compile_project_creates_cursor_and_windsurf_rules(self):
@@ -878,10 +1151,13 @@ class ProjectCompilationTests(SetupTestCase):
         self.assertEqual(len(cursor_rules), 17)
         self.assertEqual(len(windsurf_rules), 17)
         self.assertIn('description: "Test skill"', cursor_content)
-        self.assertIn('globs: ["**/*"]', cursor_content)
+        self.assertNotIn("globs:", cursor_content)
         self.assertIn("alwaysApply: false", cursor_content)
         self.assertIn("source: agent-workflows", cursor_content)
-        self.assertTrue(windsurf_content.startswith("<!-- Source: agent-workflows -->"))
+        self.assertTrue(windsurf_content.startswith("---\n"))
+        self.assertIn("trigger: model_decision", windsurf_content)
+        self.assertIn('description: "Test skill"', windsurf_content)
+        self.assertIn("source: agent-workflows", windsurf_content)
         self.assertIn("# Skill 00", windsurf_content)
 
     def test_compile_project_clean_removes_managed_rules(self):
@@ -894,6 +1170,21 @@ class ProjectCompilationTests(SetupTestCase):
 
         self.assertEqual(list((project / ".cursor" / "rules").iterdir()), [])
         self.assertEqual(list((project / ".windsurf" / "rules").iterdir()), [])
+
+    def test_compile_project_clean_removes_legacy_windsurf_rules_and_preserves_user(self):
+        self.add_skills(count=1)
+        project = self.root / "project"
+        windsurf_dir = project / ".windsurf" / "rules"
+        windsurf_dir.mkdir(parents=True)
+        legacy_rule = windsurf_dir / "old-skill.md"
+        legacy_rule.write_text("<!-- Source: agent-workflows -->\n# Old Skill\n\nBody\n", encoding="utf-8")
+        user_rule = windsurf_dir / "user.md"
+        user_rule.write_text("# User Rule\n", encoding="utf-8")
+
+        self.run_quiet(setup.compile_project, self.skills_dir, project, self.fs, clean_only=True)
+
+        self.assertFalse(legacy_rule.exists())
+        self.assertTrue(user_rule.exists())
 
     def test_compile_project_clean_preserves_unmanaged_rules(self):
         self.add_skills()
@@ -947,7 +1238,8 @@ class ProjectCompilationTests(SetupTestCase):
         cursor_content = cursor_collision.read_text(encoding="utf-8")
         windsurf_content = windsurf_collision.read_text(encoding="utf-8")
         self.assertIn("source: agent-workflows", cursor_content)
-        self.assertTrue(windsurf_content.startswith("<!-- Source: agent-workflows -->"))
+        self.assertIn("trigger: model_decision", windsurf_content)
+        self.assertIn("source: agent-workflows", windsurf_content)
         self.assertNotIn("user-owned", cursor_content)
         self.assertNotIn("user-owned", windsurf_content)
 
@@ -1120,6 +1412,122 @@ class InstallRefTests(SetupTestCase):
 
         with self.assertRaises(setup.WorkflowSetupError):
             self.run_quiet(setup.install_ref, str(origin), "v9", config, self.fs)
+
+    def test_install_ref_executes_checked_out_tag_setup_py(self):
+        origin = self.make_origin()
+        config = self.make_config()
+        (origin / "setup.py").write_text(
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "marker = Path(os.environ['HOME']) / 'v2-sentinel.txt'\n"
+            "marker.write_text(' '.join(sys.argv[1:]) + '|' + os.environ.get('USERPROFILE', ''), encoding='utf-8')\n"
+            "print('v2-setup-ran')\n",
+            encoding="utf-8",
+        )
+        self.git(origin, "add", ".")
+        self.git(origin, "commit", "-qm", "add v2 setup")
+        self.git(origin, "tag", "v2")
+
+        _, output = self.capture_stdout(setup.install_ref, str(origin), "v2", config, self.fs, force=True)
+
+        sentinel = config.home / "v2-sentinel.txt"
+        self.assertTrue(sentinel.exists())
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), f"link --force|{config.home}")
+        self.assertIn("v2-setup-ran", output)
+
+    def test_install_ref_raises_when_checked_out_setup_py_fails(self):
+        origin = self.make_origin()
+        config = self.make_config()
+        (origin / "setup.py").write_text(
+            "import sys\n"
+            "print('boom', file=sys.stderr)\n"
+            "sys.exit(2)\n",
+            encoding="utf-8",
+        )
+        self.git(origin, "add", ".")
+        self.git(origin, "commit", "-qm", "failing setup")
+        self.git(origin, "tag", "v2")
+
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            with self.assertRaises(setup.WorkflowSetupError) as ctx:
+                self.run_quiet(setup.install_ref, str(origin), "v2", config, self.fs)
+
+        self.assertIn("exit 2", str(ctx.exception))
+        self.assertIn("boom", err_buf.getvalue())
+
+
+class MainCliTests(SetupTestCase):
+    def run_main(self, argv, fake_repo=None):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        patches = [mock.patch("sys.argv", ["setup.py", *argv])]
+        if fake_repo is not None:
+            patches.append(mock.patch.object(setup, "__file__", str(fake_repo / "setup.py")))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            stack.enter_context(contextlib.redirect_stdout(stdout))
+            stack.enter_context(contextlib.redirect_stderr(stderr))
+            setup.main()
+        return stdout.getvalue(), stderr.getvalue()
+
+    def test_main_link_and_link_force_and_skipped_warning(self):
+        with mock.patch("setup.install_global", return_value=2) as mock_install:
+            out, _ = self.run_main(["link"])
+            mock_install.assert_called_once()
+            self.assertFalse(mock_install.call_args.kwargs["force"])
+            self.assertIn("2 entries were skipped as unmanaged", out)
+
+        with mock.patch("setup.install_global", return_value=0) as mock_install:
+            out, _ = self.run_main(["link", "--force"])
+            mock_install.assert_called_once()
+            self.assertTrue(mock_install.call_args.kwargs["force"])
+            self.assertNotIn("skipped as unmanaged", out)
+
+    def test_main_install_dispatches_ref_and_force(self):
+        fake_git = mock.Mock(stdout="https://example.com/repo.git\n")
+        with mock.patch("setup.subprocess.run", return_value=fake_git), mock.patch("setup.install_ref") as mock_ref:
+            self.run_main(["install", "--ref", "v1.2.3", "--force"])
+            mock_ref.assert_called_once()
+            args, kwargs = mock_ref.call_args
+            self.assertEqual(args[0], "https://example.com/repo.git")
+            self.assertEqual(args[1], "v1.2.3")
+            self.assertTrue(kwargs["force"])
+
+    def test_main_install_fails_without_origin_remote(self):
+        fake_git = mock.Mock(stdout="")
+        with mock.patch("setup.subprocess.run", return_value=fake_git):
+            with self.assertRaises(SystemExit) as ctx:
+                _, err = self.run_main(["install"])
+        self.assertEqual(ctx.exception.code, 1)
+
+    def test_main_unlink_dispatches(self):
+        with mock.patch("setup.uninstall_global") as mock_uninstall:
+            self.run_main(["unlink"])
+            mock_uninstall.assert_called_once()
+
+    def test_main_project_dispatches_flags(self):
+        with mock.patch("setup.compile_project") as mock_compile:
+            self.run_main(["project", "--path", "/tmp/proj", "--clean", "--force"])
+            mock_compile.assert_called_once()
+            args, kwargs = mock_compile.call_args
+            self.assertEqual(args[1], Path("/tmp/proj"))
+            self.assertTrue(kwargs["clean_only"])
+            self.assertTrue(kwargs["force"])
+
+    def test_main_exits_when_skills_dir_missing(self):
+        empty_repo = self.root / "empty-repo"
+        empty_repo.mkdir()
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main(["link"], fake_repo=empty_repo)
+        self.assertEqual(ctx.exception.code, 1)
+
+    def test_main_exits_one_on_workflow_setup_error(self):
+        with mock.patch("setup.install_global", side_effect=setup.WorkflowSetupError("failed")):
+            with self.assertRaises(SystemExit) as ctx:
+                self.run_main(["link"])
+        self.assertEqual(ctx.exception.code, 1)
 
 
 class OrphanCleanupTests(SetupTestCase):

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import os
+import re
 import sys
+import json
 import shutil
 import subprocess
 import argparse
 from pathlib import Path
-from typing import Dict, List, Tuple, Optional, Set
+from typing import Any, Dict, List, Tuple, Optional, Set
 
 # Configuration registry class for developer tools/agents
 class AgentTarget:
@@ -52,6 +54,8 @@ class AppConfig:
             AgentTarget("gemini", self.home / ".gemini" / "config" / "skills"),
             AgentTarget("copilot", self.home / ".copilot" / "skills"),
             AgentTarget("codex", self.home / ".agents" / "skills", host_dir=self.home / ".codex"),
+            AgentTarget("cursor", self.home / ".cursor" / "skills"),
+            AgentTarget("windsurf", self.home / ".windsurf" / "skills"),
         ]
         self.agent_targets: List[AgentTarget] = [
             AgentTarget("claude", self.home / ".claude" / "agents", ".md"),
@@ -61,10 +65,323 @@ class AppConfig:
         ]
 
 
+_YAML_INT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
+_YAML_FLOAT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)\.[0-9]+")
+_YAML_BLOCK_SCALARS = {"|", "|-", "|+", ">", ">-", ">+"}
+
+
+def _strip_yaml_comment(text: str) -> str:
+    in_single = False
+    in_double = False
+    escaped = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch == "#" and (i == 0 or text[i - 1] in (" ", "\t")):
+                return text[:i].rstrip()
+        i += 1
+    return text.rstrip()
+
+
+def _split_yaml_key_value(text: str) -> Optional[Tuple[str, str]]:
+    in_single = False
+    in_double = False
+    escaped = False
+    depth = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch in ("[", "{"):
+                depth += 1
+            elif ch in ("]", "}") and depth > 0:
+                depth -= 1
+            elif ch == ":" and depth == 0 and (i + 1 == len(text) or text[i + 1] in (" ", "\t")):
+                return text[:i].strip(), text[i + 1:].strip()
+        i += 1
+    return None
+
+
+def _split_yaml_flow(text: str) -> List[str]:
+    parts: List[str] = []
+    in_single = False
+    in_double = False
+    escaped = False
+    depth = 0
+    start = 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_single = False
+        else:
+            if ch == '"':
+                in_double = True
+            elif ch == "'":
+                in_single = True
+            elif ch in ("[", "{"):
+                depth += 1
+            elif ch in ("]", "}") and depth > 0:
+                depth -= 1
+            elif ch == "," and depth == 0:
+                parts.append(text[start:i])
+                start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _parse_yaml_scalar(raw: str) -> Any:
+    text = _strip_yaml_comment(raw).strip()
+    if text == "":
+        return None
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    if text[0] == "[" and text[-1] == "]":
+        inner = text[1:-1].strip()
+        if not inner:
+            return []
+        return [_parse_yaml_scalar(item) for item in _split_yaml_flow(inner) if item.strip()]
+    if text[0] == "{" and text[-1] == "}":
+        inner = text[1:-1].strip()
+        if not inner:
+            return {}
+        result: Dict[str, Any] = {}
+        for entry in _split_yaml_flow(inner):
+            kv = _split_yaml_key_value(entry.strip())
+            if kv is not None:
+                key_raw, val_raw = kv
+                result[str(_parse_yaml_scalar(key_raw))] = _parse_yaml_scalar(val_raw)
+        return result
+    if text in ("null", "Null", "NULL", "~"):
+        return None
+    if text in ("true", "True", "TRUE"):
+        return True
+    if text in ("false", "False", "FALSE"):
+        return False
+    if _YAML_INT_RE.fullmatch(text):
+        return int(text)
+    if _YAML_FLOAT_RE.fullmatch(text):
+        return float(text)
+    return text
+
+
+def _next_yaml_line(lines: List[str], idx: int) -> int:
+    while idx < len(lines):
+        stripped = lines[idx].strip()
+        if stripped and not stripped.startswith("#"):
+            break
+        idx += 1
+    return idx
+
+
+def _yaml_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _parse_yaml_block_scalar(lines: List[str], start: int, parent_indent: int, indicator: str) -> Tuple[str, int]:
+    style = indicator[0]
+    chomp = indicator[1:]
+    raw_lines: List[str] = []
+    i = start
+    while i < len(lines):
+        if lines[i].strip() == "":
+            raw_lines.append("")
+            i += 1
+            continue
+        if _yaml_indent(lines[i]) <= parent_indent:
+            break
+        raw_lines.append(lines[i])
+        i += 1
+
+    block_indent = min((_yaml_indent(line) for line in raw_lines if line.strip()), default=0)
+    dedented = [line[block_indent:] if line.strip() else "" for line in raw_lines]
+
+    trailing_blanks = 0
+    while dedented and dedented[-1] == "":
+        dedented.pop()
+        trailing_blanks += 1
+
+    if not dedented:
+        return ("\n" * trailing_blanks if chomp == "+" else ""), i
+
+    if style == "|":
+        result = "\n".join(dedented)
+    else:
+        parts: List[str] = []
+        prev_was_plain = False
+        for idx, line in enumerate(dedented):
+            if line == "":
+                parts.append("\n")
+                prev_was_plain = False
+            elif line.startswith(" "):
+                if idx > 0 and dedented[idx - 1] != "":
+                    parts.append("\n")
+                parts.append(line)
+                prev_was_plain = False
+            else:
+                if prev_was_plain:
+                    parts.append(" ")
+                elif idx > 0 and dedented[idx - 1].startswith(" "):
+                    parts.append("\n")
+                parts.append(line)
+                prev_was_plain = True
+        result = "".join(parts)
+
+    if chomp == "-":
+        return result, i
+    if chomp == "+":
+        return result + "\n" * (1 + trailing_blanks), i
+    return result + "\n", i
+
+
+def _parse_yaml_block(lines: List[str], start: int, min_indent: int) -> Tuple[Any, int]:
+    i = _next_yaml_line(lines, start)
+    if i >= len(lines) or _yaml_indent(lines[i]) < min_indent:
+        return None, i
+
+    base_indent = _yaml_indent(lines[i])
+    stripped = lines[i].lstrip(" ")
+    if stripped == "-" or stripped.startswith("- "):
+        items: List[Any] = []
+        while i < len(lines):
+            i = _next_yaml_line(lines, i)
+            if i >= len(lines):
+                break
+            cur_indent = _yaml_indent(lines[i])
+            cur_stripped = lines[i].lstrip(" ")
+            if cur_indent != base_indent or not (cur_stripped == "-" or cur_stripped.startswith("- ")):
+                break
+            rest = cur_stripped[1:].strip()
+            i += 1
+            if not rest:
+                value, i = _parse_yaml_block(lines, i, base_indent + 1)
+                items.append(value)
+            elif _strip_yaml_comment(rest).strip() in _YAML_BLOCK_SCALARS:
+                indicator = _strip_yaml_comment(rest).strip()
+                value, i = _parse_yaml_block_scalar(lines, i, base_indent, indicator)
+                items.append(value)
+            else:
+                kv = _split_yaml_key_value(rest)
+                if kv is not None:
+                    item_indent = base_indent + 2
+                    synthetic = [" " * item_indent + rest]
+                    next_i = i
+                    while next_i < len(lines):
+                        if lines[next_i].strip() and not lines[next_i].strip().startswith("#"):
+                            if _yaml_indent(lines[next_i]) < item_indent:
+                                break
+                        synthetic.append(lines[next_i])
+                        next_i += 1
+                    value, _ = _parse_yaml_block(synthetic, 0, item_indent)
+                    items.append(value)
+                    i = next_i
+                else:
+                    items.append(_parse_yaml_scalar(rest))
+        return items, i
+
+    mapping: Dict[str, Any] = {}
+    while i < len(lines):
+        i = _next_yaml_line(lines, i)
+        if i >= len(lines):
+            break
+        cur_indent = _yaml_indent(lines[i])
+        if cur_indent < base_indent:
+            break
+        if cur_indent > base_indent:
+            break
+        cur_stripped = lines[i].lstrip(" ")
+        kv = _split_yaml_key_value(cur_stripped)
+        if kv is None:
+            i += 1
+            continue
+        key_raw, val_raw = kv
+        key = str(_parse_yaml_scalar(key_raw))
+        val_clean = _strip_yaml_comment(val_raw).strip()
+        i += 1
+        if val_clean in _YAML_BLOCK_SCALARS:
+            value, i = _parse_yaml_block_scalar(lines, i, base_indent, val_clean)
+        elif val_clean == "":
+            peek = _next_yaml_line(lines, i)
+            if peek < len(lines):
+                peek_indent = _yaml_indent(lines[peek])
+                peek_stripped = lines[peek].lstrip(" ")
+                if peek_indent > base_indent or (
+                    peek_indent == base_indent and (peek_stripped == "-" or peek_stripped.startswith("- "))
+                ):
+                    value, i = _parse_yaml_block(lines, peek, peek_indent)
+                else:
+                    value = None
+            else:
+                value = None
+        else:
+            value = _parse_yaml_scalar(val_raw)
+        mapping[key] = value
+    return mapping, i
+
+
+def parse_yaml_frontmatter(lines: List[str]) -> Dict[str, Any]:
+    """Parses a subset of YAML used in skill/agent frontmatter without external dependencies."""
+    parsed, _ = _parse_yaml_block(lines, 0, 0)
+    return parsed if isinstance(parsed, dict) else {}
+
+
 class FileSystemManager:
     """Manages files and directories (linking, copying, cleaning, parsing frontmatter)."""
     SIGNATURE_COMMENT = "<!-- Source: agent-workflows -->\n"
     MARKER_FILE = ".agent-workflows-source"
+    MAX_HEADER_SCAN_BYTES = 65536
 
     def _is_path_in_repo(self, path: Path, repo_dir: Path) -> bool:
         """Checks whether a path is equal to or nested inside the repository directory."""
@@ -76,18 +393,66 @@ class FileSystemManager:
 
         return resolved_path == resolved_repo or resolved_repo in resolved_path.parents
 
-    def load_frontmatter(self, skill_md_path: Path) -> Tuple[Dict[str, str], str]:
+    def _is_other_checkout_target(self, target: Path) -> bool:
+        """Returns True when target exists inside another agent-workflows checkout's skills/ or agents/."""
+        if not target.exists():
+            return False
+
+        def is_checkout(root: Path) -> bool:
+            return (root / "setup.py").is_file() and (root / "skills").is_dir() and (root / "agents").is_dir()
+
+        if target.is_dir() and target.parent.name == "skills" and (target / "SKILL.md").is_file():
+            return is_checkout(target.parent.parent)
+        if target.is_file() and target.name == "SKILL.md" and target.parent.parent.name == "skills":
+            return is_checkout(target.parent.parent.parent)
+        if target.is_dir() and target.parent.name == "agents":
+            return is_checkout(target.parent.parent)
+        if target.is_file() and target.name == "agent.md" and target.parent.parent.name == "agents":
+            return is_checkout(target.parent.parent.parent)
+        return False
+
+    def _has_managed_header_marker(self, content: str) -> bool:
+        """Checks leading comments or the opening YAML frontmatter block for a managed source marker."""
+        lines = content.splitlines()
+        if not lines:
+            return False
+
+        def is_marker_line(stripped: str) -> bool:
+            return (
+                stripped == "# source: agent-workflows"
+                or stripped == "source: agent-workflows"
+                or stripped.startswith("<!-- Source: agent-workflows -->")
+            )
+
+        if lines[0].strip() == "---":
+            for i in range(1, len(lines)):
+                if lines[i].strip() == "---":
+                    return any(is_marker_line(line.strip()) for line in lines[1:i])
+            return False
+
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#") or stripped.startswith("<!--"):
+                if is_marker_line(stripped):
+                    return True
+                continue
+            break
+        return False
+
+    def load_frontmatter(self, skill_md_path: Path) -> Tuple[Dict[str, Any], str]:
         """Parses a SKILL.md file and extracts its frontmatter and markdown body."""
-        empty_metadata: Dict[str, str] = {}
+        empty_metadata: Dict[str, Any] = {}
         if not skill_md_path.exists():
             return empty_metadata, ""
-        
+
         try:
             with open(skill_md_path, "r", encoding="utf-8") as f:
                 content = f.read()
         except OSError as err:
             raise WorkflowSetupError(f"Failed to read skill file {skill_md_path}: {err}")
-        
+
         lines = content.splitlines()
         if len(lines) > 0 and lines[0].strip() == "---":
             end_idx = -1
@@ -97,19 +462,9 @@ class FileSystemManager:
                     break
             if end_idx != -1:
                 frontmatter_lines = lines[1:end_idx]
-                body_lines = lines[end_idx+1:]
-                
-                # Parse simple YAML key-value pairs
-                metadata: Dict[str, str] = {}
-                for line in frontmatter_lines:
-                    if ":" in line:
-                        key, value = line.split(":", 1)
-                        val = value.strip()
-                        if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-                            val = val[1:-1]
-                        metadata[key.strip()] = val
-                return metadata, "\n".join(body_lines)
-                
+                body_lines = lines[end_idx + 1:]
+                return parse_yaml_frontmatter(frontmatter_lines), "\n".join(body_lines)
+
         return empty_metadata, content
 
     def clean_target(self, target: Path) -> None:
@@ -122,19 +477,27 @@ class FileSystemManager:
         except OSError as err:
             raise WorkflowSetupError(f"Failed to clean target {target}: {err}")
 
-    def link_or_copy(self, source: Path, target: Path, repo_dir: Path, is_directory: bool = False, force: bool = False) -> bool:
+    def link_or_copy(
+        self,
+        source: Path,
+        target: Path,
+        repo_dir: Path,
+        is_directory: bool = False,
+        force: bool = False,
+        install_dir: Optional[Path] = None,
+    ) -> bool:
         """Attempts to create a symlink; falls back to copying on OS permission restrictions."""
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
         except OSError as err:
             raise WorkflowSetupError(f"Failed to create directory {target.parent}: {err}")
-        
+
         if target.exists() or target.is_symlink():
-            if not force and not self.is_managed_target(target, repo_dir):
+            if not force and not self.is_managed_target(target, repo_dir, install_dir=install_dir):
                 Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
                 return False
             self.clean_target(target)
-            
+
         try:
             os.symlink(source, target, target_is_directory=is_directory)
             Console.success("Linked", target.name, str(source))
@@ -171,42 +534,45 @@ class FileSystemManager:
                     except OSError as copy_err:
                         raise WorkflowSetupError(f"Failed to copy file {source} to {target}: {copy_err}")
 
-    def is_managed_target(self, item: Path, repo_dir: Path) -> bool:
+    def is_managed_target(self, item: Path, repo_dir: Path, install_dir: Optional[Path] = None) -> bool:
         """Determines whether a target item (symlink, file, or directory) is managed by this repository."""
+        effective_install_dir = install_dir if install_dir is not None else AppConfig().install_dir
+        managed_roots = (
+            repo_dir,
+            effective_install_dir / "skills",
+            effective_install_dir / "agents",
+        )
+
         # 1. Symlink check
         if item.is_symlink():
+            candidates: List[Path] = []
             try:
-                if self._is_path_in_repo(item.resolve(strict=False), repo_dir):
-                    return True
-                if not item.exists():
-                    link_target = Path(os.readlink(item))
-                    if not link_target.is_absolute():
-                        link_target = item.parent / link_target
-                    if self._is_path_in_repo(link_target, repo_dir):
-                        return True
+                candidates.append(item.resolve(strict=False))
             except (OSError, RuntimeError, ValueError):
-                # Broken or malformed symlink - inspect the raw target path conservatively.
-                try:
-                    link_target = Path(os.readlink(item))
-                    if not link_target.is_absolute():
-                        link_target = item.parent / link_target
-                    if self._is_path_in_repo(link_target, repo_dir):
-                        return True
-                except (OSError, RuntimeError, ValueError):
-                    pass
+                pass
+            try:
+                raw_target = Path(os.readlink(item))
+                if not raw_target.is_absolute():
+                    raw_target = item.parent / raw_target
+                candidates.append(raw_target)
+            except (OSError, RuntimeError, ValueError):
+                pass
+
+            for candidate in candidates:
+                if any(self._is_path_in_repo(candidate, root) for root in managed_roots):
+                    return True
+            if candidates and self._is_other_checkout_target(candidates[0]):
+                return True
         # 2. Directory Copy check (contains marker file)
         elif item.is_dir():
             if (item / self.MARKER_FILE).exists():
                 return True
-        # 3. File Copy check (starts with signature comment or contains compiler source tag)
+        # 3. File Copy check (leading comments or opening YAML frontmatter)
         elif item.is_file():
             try:
                 with open(item, "r", encoding="utf-8", errors="ignore") as f:
-                    first_lines = [f.readline() for _ in range(5)]
-                content_sample = "".join(first_lines)
-                if (self.SIGNATURE_COMMENT.strip() in content_sample or
-                        "source: agent-workflows" in content_sample or
-                        "<!-- Source: agent-workflows -->" in content_sample):
+                    content_sample = f.read(self.MAX_HEADER_SCAN_BYTES)
+                if self._has_managed_header_marker(content_sample):
                     return True
             except OSError:
                 pass
@@ -214,7 +580,7 @@ class FileSystemManager:
         return False
 
 
-def load_skill_content(skill_folder: Path) -> Tuple[Dict[str, str], str]:
+def load_skill_content(skill_folder: Path) -> Tuple[Dict[str, Any], str]:
     """Loads a skill manifest."""
     return FileSystemManager().load_frontmatter(skill_folder / "SKILL.md")
 
@@ -225,11 +591,14 @@ def install_skill(
     repo_dir: Path,
     fs_manager: FileSystemManager,
     force: bool = False,
+    install_dir: Optional[Path] = None,
 ) -> bool:
     """Installs a skill globally."""
     if not (skill_folder / "SKILL.md").exists():
         return False
-    return fs_manager.link_or_copy(skill_folder, target, repo_dir, is_directory=True, force=force)
+    return fs_manager.link_or_copy(
+        skill_folder, target, repo_dir, is_directory=True, force=force, install_dir=install_dir
+    )
 
 
 def list_folder_names(folder: Path) -> Set[str]:
@@ -258,20 +627,29 @@ def toml_string(value: str, multiline: bool = False) -> str:
     return f'"""\n{text}"""' if multiline else f'"{text}"'
 
 
-def build_codex_agent_toml(name: str, metadata: Dict[str, str], body: str) -> str:
+def build_codex_agent_toml(name: str, metadata: Dict[str, Any], body: str) -> str:
     """Builds a Codex agent TOML file from agent frontmatter and body."""
-    return (
-        "# source: agent-workflows\n"
-        f"name = {toml_string(metadata.get('name', name))}\n"
-        f"description = {toml_string(metadata.get('description', ''))}\n"
-        f"developer_instructions = {toml_string(body.strip(), multiline=True)}\n"
-    )
+    agent_name = str(metadata.get("name") or name)
+    description = str(metadata.get("description") or "")
+    lines = [
+        "# source: agent-workflows",
+        f"name = {toml_string(agent_name)}",
+        f"description = {toml_string(description)}",
+        f"developer_instructions = {toml_string(body.strip(), multiline=True)}",
+    ]
+    return "\n".join(lines) + "\n"
 
 
-def clear_generated_target(target: Path, repo_dir: Path, fs_manager: FileSystemManager, force: bool) -> bool:
+def clear_generated_target(
+    target: Path,
+    repo_dir: Path,
+    fs_manager: FileSystemManager,
+    force: bool,
+    install_dir: Optional[Path] = None,
+) -> bool:
     """Removes a managed (or, with force, any) existing target; returns False when an unmanaged one is kept."""
     if target.exists() or target.is_symlink():
-        if not force and not fs_manager.is_managed_target(target, repo_dir):
+        if not force and not fs_manager.is_managed_target(target, repo_dir, install_dir=install_dir):
             Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
             return False
         fs_manager.clean_target(target)
@@ -284,9 +662,10 @@ def install_codex_agent(
     repo_dir: Path,
     fs_manager: FileSystemManager,
     force: bool = False,
+    install_dir: Optional[Path] = None,
 ) -> bool:
     """Generates a Codex agent TOML file; it is a copy because the source marker must live in the file."""
-    if not clear_generated_target(target, repo_dir, fs_manager, force):
+    if not clear_generated_target(target, repo_dir, fs_manager, force, install_dir=install_dir):
         return False
 
     metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
@@ -317,9 +696,10 @@ def install_copilot_agent(
     repo_dir: Path,
     fs_manager: FileSystemManager,
     force: bool = False,
+    install_dir: Optional[Path] = None,
 ) -> bool:
     """Generates a Copilot agent file without a model line, so Copilot picks the model."""
-    if not clear_generated_target(target, repo_dir, fs_manager, force):
+    if not clear_generated_target(target, repo_dir, fs_manager, force, install_dir=install_dir):
         return False
 
     try:
@@ -364,16 +744,16 @@ def yaml_string(value: str) -> str:
     return f'"{"".join(escaped)}"'
 
 
-def build_gemini_agent_md(name: str, metadata: Dict[str, str], body: str) -> str:
+def build_gemini_agent_md(name: str, metadata: Dict[str, Any], body: str) -> str:
     """Builds an Antigravity agent.md with explicit tool permissions and a native model, if any."""
-    agent_name = metadata.get("name") or name
-    description = yaml_string(metadata.get("description", ""))
+    agent_name = str(metadata.get("name") or name)
+    description = yaml_string(str(metadata.get("description") or ""))
     lines = [
         "---",
         f"name: {agent_name}",
         f"description: {description}",
     ]
-    model = metadata.get("model", "").strip()
+    model = str(metadata.get("model") or "").strip()
     if model in GEMINI_VALID_MODELS:
         lines.append(f"model: {model}")
     lines.extend([
@@ -395,9 +775,10 @@ def install_gemini_agent(
     repo_dir: Path,
     fs_manager: FileSystemManager,
     force: bool = False,
+    install_dir: Optional[Path] = None,
 ) -> bool:
     """Generates an Antigravity agent directory with explicit tool permissions and source marker."""
-    if not clear_generated_target(target, repo_dir, fs_manager, force):
+    if not clear_generated_target(target, repo_dir, fs_manager, force, install_dir=install_dir):
         return False
 
     metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
@@ -419,6 +800,7 @@ def install_agent(
     repo_dir: Path,
     fs_manager: FileSystemManager,
     force: bool = False,
+    install_dir: Optional[Path] = None,
 ) -> bool:
     """Installs an agent in the form the target host reads."""
     agent_md = agent_folder / "agent.md"
@@ -427,14 +809,38 @@ def install_agent(
 
     name = agent_folder.name
     if target.file_suffix == ".toml":
-        return install_codex_agent(agent_folder, target.path / f"{name}.toml", repo_dir, fs_manager, force=force)
+        return install_codex_agent(
+            agent_folder, target.path / f"{name}.toml", repo_dir, fs_manager, force=force, install_dir=install_dir
+        )
     if target.name == "copilot":
-        return install_copilot_agent(agent_folder, target.path / f"{name}{target.file_suffix}", repo_dir, fs_manager, force=force)
+        return install_copilot_agent(
+            agent_folder,
+            target.path / f"{name}{target.file_suffix}",
+            repo_dir,
+            fs_manager,
+            force=force,
+            install_dir=install_dir,
+        )
     if target.name == "gemini":
-        return install_gemini_agent(agent_folder, target.path / name, repo_dir, fs_manager, force=force)
+        return install_gemini_agent(
+            agent_folder, target.path / name, repo_dir, fs_manager, force=force, install_dir=install_dir
+        )
     if not target.file_suffix:
-        return fs_manager.link_or_copy(agent_folder, target.path / name, repo_dir, is_directory=True, force=force)
-    return fs_manager.link_or_copy(agent_md, target.path / f"{name}{target.file_suffix}", repo_dir, force=force)
+        return fs_manager.link_or_copy(
+            agent_folder,
+            target.path / name,
+            repo_dir,
+            is_directory=True,
+            force=force,
+            install_dir=install_dir,
+        )
+    return fs_manager.link_or_copy(
+        agent_md,
+        target.path / f"{name}{target.file_suffix}",
+        repo_dir,
+        force=force,
+        install_dir=install_dir,
+    )
 
 
 def sync_target_directory(
@@ -444,6 +850,7 @@ def sync_target_directory(
     fs_manager: FileSystemManager,
     file_suffix: str = "",
     uninstall_all: bool = False,
+    install_dir: Optional[Path] = None,
 ) -> None:
     """Removes orphaned or stale rules in the target directory managed by this repository."""
     if not target_path.exists():
@@ -456,7 +863,7 @@ def sync_target_directory(
         return
 
     for item in items:
-        if fs_manager.is_managed_target(item, repo_dir):
+        if fs_manager.is_managed_target(item, repo_dir, install_dir=install_dir):
             # Extract skill name from target file/folder name
             skill_name = item.name
             if file_suffix and skill_name.endswith(file_suffix):
@@ -478,7 +885,8 @@ def install_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystemMa
     linked_any = False
     repo_dir = skills_dir.parent.resolve()
     skill_names = list_folder_names(skills_dir)
-    agent_names = list_folder_names(repo_dir / "agents")
+    agents_dir = repo_dir / "agents"
+    agent_names = list_folder_names(agents_dir) if agents_dir.exists() else set()
 
     for target in config.targets:
         # Check if the parent configuration folder exists (indicates tool is active/installed)
@@ -488,12 +896,21 @@ def install_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystemMa
                 target.path.mkdir(parents=True, exist_ok=True)
             except OSError as err:
                 raise WorkflowSetupError(f"Failed to create target directory {target.path}: {err}")
-            
+
             # Sync target path to clean up any orphaned rules first!
-            sync_target_directory(target.path, skill_names, repo_dir, fs_manager)
-            
+            sync_target_directory(
+                target.path, skill_names, repo_dir, fs_manager, install_dir=config.install_dir
+            )
+
             for name in sorted(skill_names):
-                if not install_skill(skills_dir / name, target.path / name, repo_dir, fs_manager, force=force):
+                if not install_skill(
+                    skills_dir / name,
+                    target.path / name,
+                    repo_dir,
+                    fs_manager,
+                    force=force,
+                    install_dir=config.install_dir,
+                ):
                     skipped += 1
             linked_any = True
 
@@ -501,10 +918,22 @@ def install_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystemMa
         if agent_target.path.parent.exists():
             Console.info(f"\nConfiguring {agent_target.name.upper()} agents at: {agent_target.path}")
             sync_target_directory(
-                agent_target.path, agent_names, repo_dir, fs_manager, file_suffix=agent_target.file_suffix
+                agent_target.path,
+                agent_names,
+                repo_dir,
+                fs_manager,
+                file_suffix=agent_target.file_suffix,
+                install_dir=config.install_dir,
             )
             for name in sorted(agent_names):
-                if not install_agent(repo_dir / "agents" / name, agent_target, repo_dir, fs_manager, force=force):
+                if not install_agent(
+                    agents_dir / name,
+                    agent_target,
+                    repo_dir,
+                    fs_manager,
+                    force=force,
+                    install_dir=config.install_dir,
+                ):
                     skipped += 1
 
     if not linked_any:
@@ -537,6 +966,26 @@ def install_ref(origin: str, ref: Optional[str], config: AppConfig, fs_manager: 
         ref = tags[0]
     run_git("-C", str(install_dir), "checkout", "--detach", f"refs/tags/{ref}")
     Console.info(f"Installed {ref} at {install_dir}")
+
+    checked_out_setup = install_dir / "setup.py"
+    if checked_out_setup.exists():
+        cmd = [sys.executable, str(checked_out_setup), "link", *(["--force"] if force else [])]
+        env = {**os.environ, "HOME": str(config.home), "USERPROFILE": str(config.home)}
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        except OSError as err:
+            raise WorkflowSetupError(f"Failed to run checked-out installer {checked_out_setup}: {err}")
+        if result.stdout:
+            sys.stdout.write(result.stdout)
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip()
+            raise WorkflowSetupError(
+                f"Checked-out installer failed (exit {result.returncode}): {detail}"
+            )
+        return
+
     skipped = install_global(install_dir / "skills", config, fs_manager, force=force)
     if skipped:
         Console.warning(f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force.")
@@ -549,12 +998,20 @@ def uninstall_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystem
     for target in config.targets:
         if target.path.exists():
             Console.info(f"\nCleaning {target.name.upper()} skills at: {target.path}")
-            sync_target_directory(target.path, set(), repo_dir, fs_manager, uninstall_all=True)
+            sync_target_directory(
+                target.path, set(), repo_dir, fs_manager, uninstall_all=True, install_dir=config.install_dir
+            )
     for agent_target in config.agent_targets:
         if agent_target.path.exists():
             Console.info(f"\nCleaning {agent_target.name.upper()} agents at: {agent_target.path}")
             sync_target_directory(
-                agent_target.path, set(), repo_dir, fs_manager, file_suffix=agent_target.file_suffix, uninstall_all=True
+                agent_target.path,
+                set(),
+                repo_dir,
+                fs_manager,
+                file_suffix=agent_target.file_suffix,
+                uninstall_all=True,
+                install_dir=config.install_dir,
             )
 
 
@@ -567,7 +1024,7 @@ class RuleCompiler:
     def destination_path(self, skill_name: str, project_path: Path) -> Path:
         raise NotImplementedError
 
-    def compile(self, skill_name: str, metadata: Dict[str, str], body: str, project_path: Path) -> None:
+    def compile(self, skill_name: str, metadata: Dict[str, Any], body: str, project_path: Path) -> None:
         raise NotImplementedError
 
     def clean(self, project_path: Path, fs_manager: FileSystemManager, active_skills: Set[str], repo_dir: Path, uninstall_all: bool = False) -> None:
@@ -579,14 +1036,20 @@ class CursorRuleCompiler(RuleCompiler):
     def destination_path(self, skill_name: str, project_path: Path) -> Path:
         return project_path / ".cursor" / "rules" / f"{skill_name}.mdc"
 
-    def compile(self, skill_name: str, metadata: Dict[str, str], body: str, project_path: Path) -> None:
+    def compile(self, skill_name: str, metadata: Dict[str, Any], body: str, project_path: Path) -> None:
         try:
             cursor_dir = project_path / ".cursor" / "rules"
             cursor_dir.mkdir(parents=True, exist_ok=True)
             cursor_file = self.destination_path(skill_name, project_path)
-            desc = metadata.get("description", f"Behavior rule for {skill_name}")
-            safe_desc = desc.replace('\\', '\\\\').replace('"', '\\"')
-            cursor_content = f"---\ndescription: \"{safe_desc}\"\nglobs: [\"**/*\"]\nalwaysApply: false\nsource: agent-workflows\n---\n\n{body.strip()}\n"
+            desc = str(metadata.get("description") or f"Behavior rule for {skill_name}")
+            cursor_content = (
+                f"---\n"
+                f"description: {yaml_string(desc)}\n"
+                f"alwaysApply: false\n"
+                f"source: agent-workflows\n"
+                f"---\n\n"
+                f"{body.strip()}\n"
+            )
             with open(cursor_file, "w", encoding="utf-8") as f:
                 f.write(cursor_content)
             Console.success("Cursor Rule Created", str(cursor_file.relative_to(project_path)))
@@ -613,14 +1076,24 @@ class WindsurfRuleCompiler(RuleCompiler):
     def destination_path(self, skill_name: str, project_path: Path) -> Path:
         return project_path / ".windsurf" / "rules" / f"{skill_name}.md"
 
-    def compile(self, skill_name: str, metadata: Dict[str, str], body: str, project_path: Path) -> None:
+    def compile(self, skill_name: str, metadata: Dict[str, Any], body: str, project_path: Path) -> None:
         try:
             windsurf_dir = project_path / ".windsurf" / "rules"
             windsurf_dir.mkdir(parents=True, exist_ok=True)
             windsurf_file = self.destination_path(skill_name, project_path)
+            desc = str(metadata.get("description") or f"Behavior rule for {skill_name}")
             title = skill_name.replace('-', ' ').title()
+            windsurf_content = (
+                f"---\n"
+                f"trigger: model_decision\n"
+                f"description: {yaml_string(desc)}\n"
+                f"source: agent-workflows\n"
+                f"---\n\n"
+                f"# {title}\n\n"
+                f"{body.strip()}\n"
+            )
             with open(windsurf_file, "w", encoding="utf-8") as f:
-                f.write(f"<!-- Source: agent-workflows -->\n# {title}\n\n{body.strip()}\n")
+                f.write(windsurf_content)
             Console.success("Windsurf Rule Created", str(windsurf_file.relative_to(project_path)))
         except OSError as err:
             raise WorkflowSetupError(f"Failed to write Windsurf rule for {skill_name}: {err}")
@@ -641,7 +1114,7 @@ class WindsurfRuleCompiler(RuleCompiler):
 
 
 def preflight_project_compilation(
-    skills_to_compile: List[Tuple[str, Dict[str, str], str]],
+    skills_to_compile: List[Tuple[str, Dict[str, Any], str]],
     compilers: List[RuleCompiler],
     project_path: Path,
     fs_manager: FileSystemManager,
@@ -685,7 +1158,7 @@ def compile_project(
 
     Console.info(f"Configuring project-level rules at: {project_path}")
 
-    skills_to_compile: List[Tuple[str, Dict[str, str], str]] = []
+    skills_to_compile: List[Tuple[str, Dict[str, Any], str]] = []
     try:
         for skill_folder in skills_dir.iterdir():
             if skill_folder.is_dir() and skill_folder.name in active_skills:
@@ -755,7 +1228,11 @@ def main() -> None:
 
     try:
         if args.command == "link":
-            install_global(skills_dir, config, fs_manager, force=args.force)
+            skipped = install_global(skills_dir, config, fs_manager, force=args.force)
+            if skipped:
+                Console.warning(
+                    f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force."
+                )
         elif args.command == "install":
             origin = subprocess.run(
                 ["git", "-C", str(repo_dir), "remote", "get-url", "origin"], capture_output=True, text=True
