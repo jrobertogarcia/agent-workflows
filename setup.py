@@ -268,6 +268,16 @@ def build_codex_agent_toml(name: str, metadata: Dict[str, str], body: str) -> st
     )
 
 
+def clear_generated_target(target: Path, repo_dir: Path, fs_manager: FileSystemManager, force: bool) -> bool:
+    """Removes a managed (or, with force, any) existing target; returns False when an unmanaged one is kept."""
+    if target.exists() or target.is_symlink():
+        if not force and not fs_manager.is_managed_target(target, repo_dir):
+            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
+            return False
+        fs_manager.clean_target(target)
+    return True
+
+
 def install_codex_agent(
     agent_folder: Path,
     target: Path,
@@ -276,11 +286,8 @@ def install_codex_agent(
     force: bool = False,
 ) -> bool:
     """Generates a Codex agent TOML file; it is a copy because the source marker must live in the file."""
-    if target.exists() or target.is_symlink():
-        if not force and not fs_manager.is_managed_target(target, repo_dir):
-            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
-            return False
-        fs_manager.clean_target(target)
+    if not clear_generated_target(target, repo_dir, fs_manager, force):
+        return False
 
     metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
     try:
@@ -310,11 +317,8 @@ def install_copilot_agent(
     force: bool = False,
 ) -> bool:
     """Generates a Copilot agent file without a model line, so Copilot picks the model."""
-    if target.exists() or target.is_symlink():
-        if not force and not fs_manager.is_managed_target(target, repo_dir):
-            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
-            return False
-        fs_manager.clean_target(target)
+    if not clear_generated_target(target, repo_dir, fs_manager, force):
+        return False
 
     try:
         content = (agent_folder / "agent.md").read_text(encoding="utf-8")
@@ -391,11 +395,8 @@ def install_gemini_agent(
     force: bool = False,
 ) -> bool:
     """Generates an Antigravity agent directory with explicit tool permissions and source marker."""
-    if target.exists() or target.is_symlink():
-        if not force and not fs_manager.is_managed_target(target, repo_dir):
-            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
-            return False
-        fs_manager.clean_target(target)
+    if not clear_generated_target(target, repo_dir, fs_manager, force):
+        return False
 
     metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
     try:
