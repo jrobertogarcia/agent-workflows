@@ -29,7 +29,7 @@ description: Review another person's pull request from its link or number and dr
    - Link every cited ticket, rule and code location, at most one link per claim, no precedent unless asked.
    - Paste-ready: each inline comment goes in its own fenced ```markdown block (use a four-backtick outer fence when the comment contains a code fence) with `path:line` on a line above, outside the block; no blockquotes.
    - One thread per issue, including each single-line nitpick.
-   - Draft a review body only when there is a general note (a category-wide or repeated nitpick) or the verdict needs a line; otherwise write `No body needed`. When drafted: own fenced block, one to three short casual sentences; no diff summary, no praise or thanks, no verdict restatement.
+   - Draft a review body only when there is a general note (a category-wide nitpick or the same nitpick on 3 or more lines) or the verdict needs a line; otherwise write `No body needed`. When drafted: own fenced block, one to three short casual sentences; no diff summary, no praise or thanks, no verdict restatement.
    - Example. Bad: "Consider extracting this logic into a dedicated helper to improve maintainability and separation of concerns." Good: "This block repeats the one above, so could it call the same helper?"
    - Tone self-check: before emitting, re-read every draft, cut each comment to at most 2 sentences or about 30 words (body: 3 sentences), and drop formal or abstract noun phrases.
 6. **Audit Only**: Modify no repo files (a staging JSON goes in the scratchpad or temp dir, or pipe it with `--input -`) and never post a comment, review, or verdict to the PR; the user submits. The sole exception: only when the user explicitly asks in that session, after approving the drafted text, stage a pending review and never submit it.
@@ -40,7 +40,7 @@ description: Review another person's pull request from its link or number and dr
    ```bash
    gh api repos/<owner>/<repo>/pulls/<n>/reviews/<id>/comments
    ```
-   Success: the review `state` is `PENDING`, and every staged comment has a non-null `position` and a `diff_hunk` whose last line is the intended line; do not rely on the comment `line` field. On a non-`PENDING` state (for example a 422 from an existing pending review, or a `line` outside the diff) or any anchor mismatch, report the errors or mismatches and stop; delete and submit nothing (the reviewer deletes the pending review). Report the review URL and tell the user to submit it.
+   Success: the review `state` is `PENDING`, and every staged comment has a non-null `position` and a `diff_hunk` whose last line, ignoring its leading `+` or space diff marker, is the intended line; do not rely on the comment `line` field. On a non-`PENDING` state (for example a 422 from an existing pending review, or a `line` outside the diff) or any anchor mismatch, report the errors or mismatches and stop; delete and submit nothing (the reviewer deletes the pending review). Report the review URL and tell the user to submit it.
 
 ---
 
