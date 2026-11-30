@@ -702,61 +702,55 @@ class AgentInstallTests(SetupTestCase):
         gemini_agents = self.agent_dir(config, "gemini")
         gemini_agents.mkdir(parents=True)
         target = gemini_agents / "orchestrate-step"
-        os.symlink(agent_dir, target, target_is_directory=True)
 
-        self.link(config)
+        for kind, link_source in (("valid", agent_dir), ("broken", self.repo_dir / "agents" / "missing")):
+            with self.subTest(symlink=kind):
+                if target.exists() or target.is_symlink():
+                    self.fs.clean_target(target)
+                os.symlink(link_source, target, target_is_directory=True)
 
-        self.assertFalse(target.is_symlink())
-        self.assertTrue(target.is_dir())
-        self.assertTrue((target / setup.FileSystemManager.MARKER_FILE).exists())
-        self.assertIn("subagent: true", (target / "agent.md").read_text(encoding="utf-8"))
+                self.link(config)
 
-        # Broken managed symlink pointing into repo_dir is also replaced cleanly.
-        self.fs.clean_target(target)
-        os.symlink(self.repo_dir / "agents" / "missing", target, target_is_directory=True)
-
-        self.link(config)
-
-        self.assertFalse(target.is_symlink())
-        self.assertTrue(target.is_dir())
-        self.assertTrue((target / setup.FileSystemManager.MARKER_FILE).exists())
-        self.assertIn("subagent: true", (target / "agent.md").read_text(encoding="utf-8"))
+                self.assertFalse(target.is_symlink())
+                self.assertTrue(target.is_dir())
+                self.assertTrue((target / setup.FileSystemManager.MARKER_FILE).exists())
+                self.assertIn("subagent: true", (target / "agent.md").read_text(encoding="utf-8"))
 
     def test_unmanaged_gemini_agent_collision_respects_force(self):
         self.add_skills()
         self.add_agent()
 
-        # Case 1: unmanaged directory without marker
-        dir_config = self.make_home(["gemini"], home_name="home-dir")
-        dir_collision = self.agent_path(dir_config, "gemini")
-        dir_collision.mkdir(parents=True)
-        (dir_collision / "agent.md").write_text("user-owned-dir", encoding="utf-8")
+        with self.subTest(kind="directory"):
+            dir_config = self.make_home(["gemini"], home_name="home-dir")
+            dir_collision = self.agent_path(dir_config, "gemini")
+            dir_collision.mkdir(parents=True)
+            (dir_collision / "agent.md").write_text("user-owned-dir", encoding="utf-8")
 
-        output = self.link(dir_config)
-        self.assertIn("Skipped unmanaged existing target", output)
-        self.assertEqual((dir_collision / "agent.md").read_text(encoding="utf-8"), "user-owned-dir")
-        self.assertFalse((dir_collision / setup.FileSystemManager.MARKER_FILE).exists())
+            output = self.link(dir_config)
+            self.assertIn("Skipped unmanaged existing target", output)
+            self.assertEqual((dir_collision / "agent.md").read_text(encoding="utf-8"), "user-owned-dir")
+            self.assertFalse((dir_collision / setup.FileSystemManager.MARKER_FILE).exists())
 
-        self.link(dir_config, force=True)
-        self.assertTrue(dir_collision.is_dir())
-        self.assertTrue((dir_collision / setup.FileSystemManager.MARKER_FILE).exists())
-        self.assertIn("subagent: true", (dir_collision / "agent.md").read_text(encoding="utf-8"))
+            self.link(dir_config, force=True)
+            self.assertTrue(dir_collision.is_dir())
+            self.assertTrue((dir_collision / setup.FileSystemManager.MARKER_FILE).exists())
+            self.assertIn("subagent: true", (dir_collision / "agent.md").read_text(encoding="utf-8"))
 
-        # Case 2: unmanaged regular file at target path
-        file_config = self.make_home(["gemini"], home_name="home-file")
-        file_collision = self.agent_path(file_config, "gemini")
-        file_collision.parent.mkdir(parents=True)
-        file_collision.write_text("user-owned-file", encoding="utf-8")
+        with self.subTest(kind="file"):
+            file_config = self.make_home(["gemini"], home_name="home-file")
+            file_collision = self.agent_path(file_config, "gemini")
+            file_collision.parent.mkdir(parents=True)
+            file_collision.write_text("user-owned-file", encoding="utf-8")
 
-        output = self.link(file_config)
-        self.assertIn("Skipped unmanaged existing target", output)
-        self.assertTrue(file_collision.is_file())
-        self.assertEqual(file_collision.read_text(encoding="utf-8"), "user-owned-file")
+            output = self.link(file_config)
+            self.assertIn("Skipped unmanaged existing target", output)
+            self.assertTrue(file_collision.is_file())
+            self.assertEqual(file_collision.read_text(encoding="utf-8"), "user-owned-file")
 
-        self.link(file_config, force=True)
-        self.assertTrue(file_collision.is_dir())
-        self.assertTrue((file_collision / setup.FileSystemManager.MARKER_FILE).exists())
-        self.assertIn("subagent: true", (file_collision / "agent.md").read_text(encoding="utf-8"))
+            self.link(file_config, force=True)
+            self.assertTrue(file_collision.is_dir())
+            self.assertTrue((file_collision / setup.FileSystemManager.MARKER_FILE).exists())
+            self.assertIn("subagent: true", (file_collision / "agent.md").read_text(encoding="utf-8"))
 
     def test_install_gemini_agent_wraps_oserror_in_workflow_setup_error(self):
         agent_dir = self.add_agent()
@@ -777,7 +771,6 @@ class AgentInstallTests(SetupTestCase):
         self.assertTrue((gemini_agents / "orchestrate-step" / "agent.md").is_file())
         self.assertTrue((gemini_agents / "removed-agent" / "agent.md").is_file())
 
-        # Update active agent and remove orphan from repo, then relink.
         (self.agents_dir / "orchestrate-step" / "agent.md").write_text(
             "---\nname: orchestrate-step\ndescription: Updated\n---\n\n# Updated\n",
             encoding="utf-8",
