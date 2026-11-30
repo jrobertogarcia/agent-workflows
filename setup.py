@@ -291,9 +291,7 @@ def _parse_yaml_block(lines: List[str], start: int, min_indent: int) -> Tuple[An
         if i >= len(lines):
             break
         cur_indent = _yaml_indent(lines[i])
-        if cur_indent < base_indent:
-            break
-        if cur_indent > base_indent:
+        if cur_indent != base_indent:
             break
         cur_stripped = lines[i].lstrip(" ")
         kv = _split_yaml_key_value(cur_stripped)

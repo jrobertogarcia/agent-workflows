@@ -1499,7 +1499,7 @@ class MainCliTests(SetupTestCase):
         fake_git = mock.Mock(stdout="")
         with mock.patch("setup.subprocess.run", return_value=fake_git):
             with self.assertRaises(SystemExit) as ctx:
-                _, err = self.run_main(["install"])
+                self.run_main(["install"])
         self.assertEqual(ctx.exception.code, 1)
 
     def test_main_unlink_dispatches(self):
