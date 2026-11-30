@@ -65,11 +65,11 @@ For each host whose config directory already exists, `install` and `link` instal
 | Host | Skills | Agents |
 | :--- | :--- | :--- |
 | Claude Code | `~/.claude/skills/` | `~/.claude/agents/<name>.md` |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/<name>/` |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/<name>/` (generated) |
 | Copilot | `~/.copilot/skills/` | `~/.copilot/agents/<name>.agent.md` |
 | Codex | `~/.agents/skills/` | `~/.codex/agents/<name>.toml` (generated) |
 
-`orchestrate-step-light` sets `model: sonnet`, a Claude Code alias. Codex's generated file drops it. On Copilot and Antigravity, which model it runs on depends on the host. A host that rejects an unrecognised `model` may not load `orchestrate-step-light`, and orchestrate then halts at the first light step.
+`orchestrate-step-light` sets `model: sonnet`, a Claude Code alias. Antigravity's generated `agent.md` maps `sonnet` to `flash` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file drops `model`. On Copilot, which model it runs on depends on the host; a host that rejects an unrecognised `model` may not load `orchestrate-step-light`, and orchestrate then halts at the first light step.
 
 Skills are symlinked, or copied where symlinks fail. Existing entries this repository did not create are skipped unless you pass `--force`:
 

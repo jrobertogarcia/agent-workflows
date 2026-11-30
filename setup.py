@@ -292,6 +292,92 @@ def install_codex_agent(
     return True
 
 
+GEMINI_AGENT_TOOLS = (
+    "read_file",
+    "edit_file",
+    "write_file",
+    "run_command",
+    "manage_task",
+    "search_web",
+)
+GEMINI_VALID_MODELS = {"inherit", "flash_lite", "flash", "pro"}
+GEMINI_MODEL_MAP = {"sonnet": "flash"}
+
+
+def yaml_string(value: str) -> str:
+    """Returns a double-quoted single-line YAML string."""
+    escaped: List[str] = []
+    for char in value:
+        if char == "\\":
+            escaped.append("\\\\")
+        elif char == '"':
+            escaped.append('\\"')
+        elif char == "\n":
+            escaped.append("\\n")
+        elif char == "\r":
+            escaped.append("\\r")
+        elif char == "\t":
+            escaped.append("\\t")
+        elif ord(char) < 0x20 or ord(char) == 0x7F:
+            escaped.append(f"\\u{ord(char):04X}")
+        else:
+            escaped.append(char)
+    return f'"{"".join(escaped)}"'
+
+
+def build_gemini_agent_md(name: str, metadata: Dict[str, str], body: str) -> str:
+    """Builds an Antigravity agent.md with explicit tool permissions and mapped model."""
+    agent_name = metadata.get("name") or name
+    description = yaml_string(metadata.get("description", ""))
+    lines = [
+        "---",
+        f"name: {agent_name}",
+        f"description: {description}",
+    ]
+    raw_model = metadata.get("model", "").strip()
+    mapped_model = GEMINI_MODEL_MAP.get(raw_model, raw_model)
+    if mapped_model in GEMINI_VALID_MODELS:
+        lines.append(f"model: {mapped_model}")
+    lines.extend([
+        "subagent: true",
+        "mainAgent: false",
+        f"tools: [{', '.join(GEMINI_AGENT_TOOLS)}]",
+        "---",
+    ])
+    frontmatter = "\n".join(lines)
+    stripped_body = body.strip()
+    if stripped_body:
+        return f"{frontmatter}\n\n{stripped_body}\n"
+    return f"{frontmatter}\n"
+
+
+def install_gemini_agent(
+    agent_folder: Path,
+    target: Path,
+    repo_dir: Path,
+    fs_manager: FileSystemManager,
+    force: bool = False,
+) -> bool:
+    """Generates an Antigravity agent directory with explicit tool permissions and source marker."""
+    if target.exists() or target.is_symlink():
+        if not force and not fs_manager.is_managed_target(target, repo_dir):
+            Console.warning(f"Skipped unmanaged existing target: {target}. Use --force to replace it.")
+            return False
+        fs_manager.clean_target(target)
+
+    metadata, body = fs_manager.load_frontmatter(agent_folder / "agent.md")
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        (target / fs_manager.MARKER_FILE).touch()
+        (target / "agent.md").write_text(
+            build_gemini_agent_md(agent_folder.name, metadata, body), encoding="utf-8"
+        )
+    except OSError as err:
+        raise WorkflowSetupError(f"Failed to write Antigravity agent {target}: {err}")
+    Console.success("Generated", target.name)
+    return True
+
+
 def install_agent(
     agent_folder: Path,
     target: AgentTarget,
@@ -307,6 +393,8 @@ def install_agent(
     name = agent_folder.name
     if target.file_suffix == ".toml":
         return install_codex_agent(agent_folder, target.path / f"{name}.toml", repo_dir, fs_manager, force=force)
+    if target.name == "gemini":
+        return install_gemini_agent(agent_folder, target.path / name, repo_dir, fs_manager, force=force)
     if not target.file_suffix:
         return fs_manager.link_or_copy(agent_folder, target.path / name, repo_dir, is_directory=True, force=force)
     return fs_manager.link_or_copy(agent_md, target.path / f"{name}{target.file_suffix}", repo_dir, force=force)
