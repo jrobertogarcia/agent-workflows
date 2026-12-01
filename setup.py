@@ -974,6 +974,37 @@ def uninstall_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystem
 
 # Not compiled into project rules: it needs subagents, which Cursor and Windsurf rules lack.
 PROJECT_EXCLUDED_SKILLS = {"orchestrate"}
+_SIBLING_DOC_RE = re.compile(r"`(\.\./[a-z0-9-]+/[A-Za-z0-9._-]+\.md)`")
+
+
+def collect_skill_extra_docs(skill_folder: Path, skills_dir: Path, body: str) -> List[Path]:
+    """Returns local extra docs and backticked sibling skill docs (deduplicated, bounded to skills_dir)."""
+    resolved_skills_dir = skills_dir.resolve(strict=False)
+    docs: List[Path] = []
+    seen: Set[Path] = set()
+
+    for extra in sorted(p for p in skill_folder.glob("*.md") if p.name != "SKILL.md"):
+        resolved = extra.resolve(strict=False)
+        if resolved not in seen:
+            seen.add(resolved)
+            docs.append(resolved)
+
+    for match in _SIBLING_DOC_RE.finditer(body):
+        rel = match.group(1)
+        resolved = (skill_folder / rel).resolve(strict=False)
+        if resolved_skills_dir not in resolved.parents:
+            raise WorkflowSetupError(
+                f"Skill {skill_folder.name} references sibling doc outside skills directory: {rel}"
+            )
+        if not resolved.is_file():
+            raise WorkflowSetupError(
+                f"Skill {skill_folder.name} references missing sibling doc: {rel}"
+            )
+        if resolved not in seen:
+            seen.add(resolved)
+            docs.append(resolved)
+
+    return docs
 
 
 class RuleCompiler:
@@ -1124,9 +1155,8 @@ def compile_project(
                     continue
                 metadata, body = load_skill_content(skill_folder)
                 # Rules are single files, so inline the skill's reference docs.
-                for extra in sorted(skill_folder.glob("*.md")):
-                    if extra.name != "SKILL.md":
-                        body += "\n\n" + extra.read_text(encoding="utf-8")
+                for extra in collect_skill_extra_docs(skill_folder, skills_dir, body):
+                    body += "\n\n" + extra.read_text(encoding="utf-8")
                 skills_to_compile.append((skill_folder.name, metadata, body))
     except OSError as err:
         raise WorkflowSetupError(f"Failed to list skills during compilation: {err}")
