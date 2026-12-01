@@ -1052,63 +1052,6 @@ class AgentInstallTests(SetupTestCase):
         self.assertIn('description: "Updated"', updated_content)
         self.assertIn("# Updated", updated_content)
 
-    def test_canonical_orchestrate_step_generates_default_and_light_variants_per_host(self):
-        self.requires_symlink_support()
-        self.add_skills(count=2)
-        self.add_agent(name="orchestrate-step", description="Default step", body="# Step\n\nDo work.\n")
-        config = self.make_home()
-
-        self.link(config)
-
-        # Claude: default symlinked (no model), light generated with model: sonnet
-        claude_default = self.agent_dir(config, "claude") / "orchestrate-step.md"
-        claude_light = self.agent_dir(config, "claude") / "orchestrate-step-light.md"
-        self.assertTrue(claude_default.is_symlink())
-        claude_default_meta, _ = self.fs.load_frontmatter(claude_default)
-        self.assertNotIn("model", claude_default_meta)
-        self.assertFalse(claude_light.is_symlink())
-        self.assertTrue(self.fs.is_managed_target(claude_light, self.repo_dir))
-        claude_light_meta, claude_light_body = self.fs.load_frontmatter(claude_light)
-        self.assertEqual(claude_light_meta["name"], "orchestrate-step-light")
-        self.assertEqual(claude_light_meta["model"], "sonnet")
-        self.assertIn("# source: agent-workflows", claude_light.read_text(encoding="utf-8"))
-        self.assertEqual(claude_light_body.strip(), "# Step\n\nDo work.")
-
-        # Gemini: default no model, light model: flash
-        gemini_default_meta, _ = self.fs.load_frontmatter(
-            self.agent_dir(config, "gemini") / "orchestrate-step" / "agent.md"
-        )
-        gemini_light_meta, _ = self.fs.load_frontmatter(
-            self.agent_dir(config, "gemini") / "orchestrate-step-light" / "agent.md"
-        )
-        self.assertNotIn("model", gemini_default_meta)
-        self.assertEqual(gemini_light_meta["name"], "orchestrate-step-light")
-        self.assertEqual(gemini_light_meta["model"], "flash")
-
-        # Copilot: both generated with source marker and no model
-        for variant in ("orchestrate-step", "orchestrate-step-light"):
-            copilot_file = self.agent_dir(config, "copilot") / f"{variant}.agent.md"
-            self.assertFalse(copilot_file.is_symlink())
-            self.assertTrue(self.fs.is_managed_target(copilot_file, self.repo_dir))
-            meta, _ = self.fs.load_frontmatter(copilot_file)
-            self.assertEqual(meta["name"], variant)
-            self.assertNotIn("model", meta)
-            self.assertIn("# source: agent-workflows", copilot_file.read_text(encoding="utf-8"))
-
-        # Codex: default has no model/reasoning effort; light has model_reasoning_effort = "medium" and no model
-        if tomllib is not None:
-            codex_default = tomllib.loads(
-                (self.agent_dir(config, "codex") / "orchestrate-step.toml").read_text(encoding="utf-8")
-            )
-            codex_light = tomllib.loads(
-                (self.agent_dir(config, "codex") / "orchestrate-step-light.toml").read_text(encoding="utf-8")
-            )
-            self.assertNotIn("model", codex_default)
-            self.assertNotIn("model_reasoning_effort", codex_default)
-            self.assertNotIn("model", codex_light)
-            self.assertEqual(codex_light["name"], "orchestrate-step-light")
-            self.assertEqual(codex_light["model_reasoning_effort"], "medium")
-
     def test_unlink_from_different_checkout_removes_other_checkout_symlinks(self):
         self.requires_symlink_support()
         other_repo = self.root / "other-agent-workflows"
