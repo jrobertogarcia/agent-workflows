@@ -371,13 +371,6 @@ def _create_branch_on_parent(
         }
 
     if not branch_exists:
-        if cur != parent:
-            return {
-                "status": "HALT",
-                "reason": "wrong_branch",
-                "expected_branch": parent,
-                "actual_branch": cur,
-            }
         expected_tracking = layers_to_check if layers_to_check else [parent]
         halt = _ensure_gh_stack_tracking(worktree, trunk, expected_tracking, gh)
         if halt is not None:

@@ -19,8 +19,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from comments import fetch_comments, parse_paginated_json  # noqa: E402
 from draft import lint_pr_draft, parse_pr_draft  # noqa: E402
-from git_pr import create_branch, fresh_trunk, normalize_pr_text, run_release  # noqa: E402
-from restack import compare_patch_ids, restack_layers, rollback_refs, snapshot_refs  # noqa: E402
+from git_pr import create_branch, fresh_trunk, run_release  # noqa: E402
+from restack import compare_patch_ids, restack_layers, rollback_refs  # noqa: E402
 from state import new_stack, save_stack  # noqa: E402
 
 SHA_A = "a" * 40

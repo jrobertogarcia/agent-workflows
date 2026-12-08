@@ -111,13 +111,9 @@ def snapshot_refs(
 ) -> dict[str, Any]:
     """Atomically snapshot orig_branch, orig_head, and every local branch ref SHA."""
     git = git_runner or default_git_runner
-    deduped: list[str] = []
-    seen: set[str] = set()
     for branch in branches:
         validate_branch_name(branch)
-        if branch not in seen:
-            seen.add(branch)
-            deduped.append(branch)
+    deduped = list(dict.fromkeys(branches))
 
     orig_branch = _current_branch(worktree, git)
     orig_head = _rev_parse(worktree, "HEAD", git)
@@ -218,12 +214,6 @@ def rollback_refs(
                 raise ControlPlaneError(
                     f"git reset --hard failed during rollback: {_proc_error(reset_res, 'reset --hard failed')}"
                 )
-    elif orig_head:
-        co_res = git(["checkout", "--detach", "--force", orig_head], worktree)
-        if co_res.returncode != 0:
-            raise ControlPlaneError(
-                f"git checkout --detach failed during rollback: {_proc_error(co_res, 'checkout --detach failed')}"
-            )
 
     for branch, expected_sha in refs.items():
         actual_sha = _rev_parse(worktree, f"refs/heads/{branch}", git)
