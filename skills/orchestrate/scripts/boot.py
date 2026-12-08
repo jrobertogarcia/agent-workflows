@@ -48,11 +48,12 @@ def _default_git_runner(args: list[str], cwd: str | Path) -> subprocess.Complete
     )
 
 
-def _default_gh_pr_view(pr_number: int) -> dict[str, Any]:
+def _default_gh_pr_view(pr_number: int, *, worktree: str | Path | None = None) -> dict[str, Any]:
     if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
         raise ValueError(f"Invalid PR number: {pr_number!r}")
     res = subprocess.run(
         ["gh", "pr", "view", str(pr_number), "--json", "state,url"],
+        cwd=str(worktree) if worktree is not None else None,
         capture_output=True,
         text=True,
         check=False,
@@ -260,6 +261,7 @@ def reconcile(
     *,
     pr_states: dict[Any, Any] | None = None,
     gh_runner: GhRunner | None = None,
+    worktree: str | Path | None = None,
     now: datetime | str | None = None,
 ) -> dict[str, Any]:
     """Reconcile stack.json against layer state.json files and live PR states."""
@@ -288,7 +290,6 @@ def reconcile(
                 changed = True
                 actions.append(f"marked {active_layer['branch']} ACTIVE")
 
-    runner = gh_runner or _default_gh_pr_view
     live_pr_states: dict[str, dict[str, Any]] = {}
     for layer in layers:
         if layer.get("status") == "RELEASED" and layer.get("pr") is not None:
@@ -297,8 +298,10 @@ def reconcile(
                 raw = pr_states.get(pr_num, pr_states.get(str(pr_num)))
                 if raw is None:
                     raise ControlPlaneError(f"Missing PR state for PR #{pr_num} in pr_states")
+            elif gh_runner is not None:
+                raw = gh_runner(pr_num)
             else:
-                raw = runner(pr_num)
+                raw = _default_gh_pr_view(pr_num, worktree=worktree)
             live_pr_states[layer["branch"]] = _normalize_pr_state(raw, pr_num)
 
     for i, layer in enumerate(layers):
@@ -437,11 +440,17 @@ def _check_base_sync(
     sync_res = runner(["merge-base", "--is-ancestor", target, base_sha], worktree)
     if sync_res.returncode == 0:
         return None
+    if sync_res.returncode != 1:
+        err = sync_res.stderr.strip() or f"exit code {sync_res.returncode}"
+        raise ControlPlaneError(f"git merge-base --is-ancestor {target} {base_sha} failed: {err}")
 
     layer_branches = {lyr["branch"] for lyr in layers}
     is_layer_target = target in layer_branches
     rewritten_res = runner(["merge-base", "--is-ancestor", base_sha, target], worktree)
-    upstream_rewritten = rewritten_res.returncode != 0
+    if rewritten_res.returncode not in (0, 1):
+        err = rewritten_res.stderr.strip() or f"exit code {rewritten_res.returncode}"
+        raise ControlPlaneError(f"git merge-base --is-ancestor {base_sha} {target} failed: {err}")
+    upstream_rewritten = rewritten_res.returncode == 1
     unpushed_trunk: list[str] = []
     if not is_layer_target:
         origin_ref = f"origin/{target}"

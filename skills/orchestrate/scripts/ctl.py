@@ -304,6 +304,7 @@ def _cmd_boot(args: argparse.Namespace) -> int:
                 root,
                 args.stack,
                 pr_states=pr_states,
+                worktree=args.worktree,
                 now=args.now,
             )
         )

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +26,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import archive as archive_mod  # noqa: E402
 import boot as boot_mod  # noqa: E402
 import budgets as budgets_mod  # noqa: E402
+import ctl as ctl_mod  # noqa: E402
 import lock as lock_mod  # noqa: E402
 import nearmiss as nearmiss_mod  # noqa: E402
 import paths as paths_mod  # noqa: E402
@@ -370,11 +375,60 @@ class LockfileTests(unittest.TestCase):
                 mock.patch.object(lock_mod.ctypes, "windll", fake_windll, create=True),
             ):
                 alive = lock_mod.is_pid_alive(4321)
+            self.assertEqual(fake_open.argtypes, [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32])
+            self.assertIs(fake_open.restype, ctypes.c_void_p)
+            self.assertEqual(
+                fake_get_exit.argtypes, [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+            )
+            self.assertIs(fake_get_exit.restype, ctypes.c_int)
+            self.assertEqual(fake_close.argtypes, [ctypes.c_void_p])
+            self.assertIs(fake_close.restype, ctypes.c_int)
             return alive, len(closed)
 
         self.assertEqual(_run_win_case(100, 1, lock_mod.STILL_ACTIVE), (True, 1))
         self.assertEqual(_run_win_case(100, 1, 0), (False, 1))
         self.assertEqual(_run_win_case(0, 1, lock_mod.STILL_ACTIVE), (False, 0))
+
+    def test_zero_byte_in_flight_lock_race_and_stale_reclaim(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            s_dir = Path(td) / "demo"
+            s_dir.mkdir()
+            lock_path = s_dir / ".lock"
+
+            # 1) Fresh 0-byte lock that gets populated during grace retry -> LockContentionError with holder
+            lock_path.write_text("", encoding="utf-8")
+            holder_payload = json.dumps(
+                {
+                    "pid": None,
+                    "hostname": "host-a",
+                    "acquired_at": "2026-01-01T00:00:00Z",
+                    "owner": "in-flight-owner",
+                }
+            )
+
+            def _populate_on_sleep(_secs: float) -> None:
+                lock_path.write_text(holder_payload, encoding="utf-8")
+
+            with mock.patch("lock.time.sleep", side_effect=_populate_on_sleep):
+                with self.assertRaises(lock_mod.LockContentionError) as ctx:
+                    lock_mod.acquire_lock(s_dir, owner="contender", now="2026-01-01T00:00:01Z")
+            self.assertEqual(ctx.exception.holder["owner"], "in-flight-owner")
+            self.assertTrue(lock_path.exists())
+
+            # 2) Fresh 0-byte lock that stays empty within grace window -> LockContentionError, not unlinked
+            lock_path.write_text("", encoding="utf-8")
+            with mock.patch("lock.time.sleep"):
+                with self.assertRaises(lock_mod.LockContentionError) as ctx2:
+                    lock_mod.acquire_lock(s_dir, owner="contender", now="2026-01-01T00:00:01Z")
+            self.assertIsNone(ctx2.exception.holder)
+            self.assertTrue(lock_path.exists())
+
+            # 3) Aged 0-byte lock beyond grace window -> reclaimed as corrupt
+            old_ts = time.time() - (lock_mod.IN_FLIGHT_GRACE_SECONDS + 5.0)
+            os.utime(lock_path, (old_ts, old_ts))
+            reclaimed = lock_mod.acquire_lock(s_dir, owner="reclaimer", now="2026-01-01T00:00:10Z")
+            self.assertTrue(reclaimed["reclaimed_stale"])
+            self.assertEqual(reclaimed["holder"]["owner"], "reclaimer")
 
 
 class BudgetsAndLoopCountersTests(unittest.TestCase):
@@ -612,6 +666,44 @@ class BootLocateReconcileDriftTests(unittest.TestCase):
             self.assertEqual(rec3["status"], "OK")
             self.assertEqual(rec3["stack"]["phase"], "CLOSE_OUT")
 
+    def test_reconcile_forwards_worktree_to_gh_pr_view(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "state"
+            wt = Path(td) / "repo-wt"
+            wt.mkdir()
+            stk = state_mod.new_stack(
+                "demo",
+                "main",
+                phase="LAYERS",
+                active_layer_index=None,
+                layers=[
+                    {"index": 0, "branch": "feat/l1", "scope": "1", "pr": 42, "status": "RELEASED"},
+                ],
+            )
+            state_mod.save_stack(root, "demo", stk)
+
+            fake_proc = subprocess.CompletedProcess(
+                args=["gh", "pr", "view", "42", "--json", "state,url"],
+                returncode=0,
+                stdout=json.dumps({"state": "OPEN", "url": "https://example.test/pr/42"}),
+                stderr="",
+            )
+            with mock.patch("boot.subprocess.run", return_value=fake_proc) as run_mock:
+                res = boot_mod.reconcile(root, "demo", worktree=wt)
+            self.assertEqual(res["status"], "OK")
+            self.assertEqual(run_mock.call_args.kwargs["cwd"], str(wt))
+
+            # Verify ctl.py --worktree forwards worktree into boot.reconcile
+            with (
+                mock.patch("ctl.reconcile", return_value={"status": "OK"}) as rec_mock,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                rc = ctl_mod.main(
+                    ["--state-root", str(root), "--worktree", str(wt), "boot", "reconcile", "--stack", "demo"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(rec_mock.call_args.kwargs["worktree"], str(wt))
+
     def test_drift_checks_0_through_5_in_temp_git_repo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "state"
@@ -737,6 +829,29 @@ class BootLocateReconcileDriftTests(unittest.TestCase):
             d3_missing = boot_mod.drift_check(root, "demo", worktree=repo)
             self.assertEqual(d3_missing["status"], "HALT")
             self.assertTrue(d3_missing["old_tip_missing"])
+
+            # Check 4: missing target_branch (git merge-base exit 128) raises ControlPlaneError
+            st_bad_target = state_mod.load_state(root, "feat/work")
+            st_bad_target["git_anchor"]["branch_tip_sha"] = _git(repo, "rev-parse", "HEAD")
+            st_bad_target["git_anchor"]["target_branch"] = "nonexistent-branch"
+            state_mod.save_state(root, "feat/work", st_bad_target)
+            with self.assertRaises(paths_mod.ControlPlaneError):
+                boot_mod.drift_check(root, "demo", worktree=repo)
+
+            # Check 4: non-0/1 exit code on second merge-base check raises ControlPlaneError
+            calls = [
+                subprocess.CompletedProcess(["git"], 1, "", ""),
+                subprocess.CompletedProcess(["git"], 128, "", "fatal: bad object"),
+            ]
+            with self.assertRaises(paths_mod.ControlPlaneError):
+                boot_mod._check_base_sync(
+                    lambda _args, _cwd: calls.pop(0),
+                    repo,
+                    {"target_branch": "main", "base_sha": base_sha},
+                    [],
+                    base_sha,
+                    False,
+                )
 
 
 class ArchiveAndStatusTests(unittest.TestCase):

@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,9 @@ from typing import Any
 from paths import ControlPlaneError, parse_utc, utc_now
 
 DEFAULT_TTL_SECONDS = 21600
+IN_FLIGHT_GRACE_SECONDS = 2.0
+IN_FLIGHT_RETRY_SLEEP = 0.05
+IN_FLIGHT_RETRIES = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 STILL_ACTIVE = 259
 
@@ -32,11 +36,17 @@ def is_pid_alive(pid: int) -> bool:
         return False
     if sys.platform == "win32":
         kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        kernel32.GetExitCodeProcess.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             return False
         try:
-            exit_code = ctypes.c_ulong()
+            exit_code = ctypes.c_uint32()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
                 return False
             return exit_code.value == STILL_ACTIVE
@@ -93,6 +103,40 @@ def _inspect_lock_file(
     return False, None, raw
 
 
+def _inspect_for_acquire(
+    path: Path,
+    *,
+    ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    now: datetime | str | None = None,
+) -> tuple[bool, str | None, dict[str, Any] | None]:
+    """Inspect an existing lockfile during acquire, guarding against 0-byte write races."""
+    stale, reason, existing = _inspect_lock_file(path, ttl_seconds=ttl_seconds, now=now)
+    if reason != "corrupt":
+        return stale, reason, existing
+
+    for _ in range(IN_FLIGHT_RETRIES):
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            return False, "vanished", None
+        if (time.time() - st.st_mtime) >= IN_FLIGHT_GRACE_SECONDS:
+            return True, "corrupt", None
+        time.sleep(IN_FLIGHT_RETRY_SLEEP)
+        if not path.exists():
+            return False, "vanished", None
+        stale, reason, existing = _inspect_lock_file(path, ttl_seconds=ttl_seconds, now=now)
+        if reason != "corrupt":
+            return stale, reason, existing
+
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return False, "vanished", None
+    if st.st_size == 0 and (time.time() - st.st_mtime) < IN_FLIGHT_GRACE_SECONDS:
+        return False, None, None
+    return True, "corrupt", None
+
+
 def acquire_lock(
     stack_path: str | Path,
     *,
@@ -129,11 +173,24 @@ def acquire_lock(
         except FileExistsError:
             if not path.exists():
                 continue
-            stale, _reason, existing = _inspect_lock_file(
+            if force:
+                _, _, existing = _inspect_lock_file(
+                    path, ttl_seconds=ttl_seconds, now=now
+                )
+                last_holder = existing
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+                reclaimed = True
+                continue
+            stale, reason, existing = _inspect_for_acquire(
                 path, ttl_seconds=ttl_seconds, now=now
             )
+            if reason == "vanished":
+                continue
             last_holder = existing
-            if force or stale:
+            if stale:
                 try:
                     path.unlink()
                 except FileNotFoundError:
