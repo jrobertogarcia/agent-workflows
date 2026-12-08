@@ -18,8 +18,26 @@ jobs:
           python-version: "3.13"
       - run: python -m unittest discover -s tests -v
 
+  markdown-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest tests/test_markdown_integrity.py tests/test_frontmatter.py tests/test_orchestrate_prose.py -v
+
+  replay-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest tests/test_orchestrate_replay.py -v
+
   release:
-    needs: unittest
+    needs: [unittest, markdown-integrity, replay-tests]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
