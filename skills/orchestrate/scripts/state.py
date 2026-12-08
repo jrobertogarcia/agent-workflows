@@ -574,6 +574,21 @@ def is_provisional_unattended(provisional_dir: str | Path) -> bool:
     return unattended
 
 
+def _append_attend_decision(
+    decisions_path: Path, touchpoint: str, now: datetime | str | None
+) -> None:
+    append_decision(
+        decisions_path,
+        touchpoint=touchpoint,
+        branch="-",
+        reply="attend",
+        ruling="downgraded from unattended to attended mode; subsequent gates require human approval",
+        reason="human requested attended mode",
+        cost_if_wrong="none; subsequent gates pause for human approval",
+        now=now,
+    )
+
+
 def downgrade_to_attended(
     state_root: str | Path,
     *,
@@ -585,23 +600,14 @@ def downgrade_to_attended(
     if bool(stack_name) == bool(provisional_path):
         raise ValueError("Provide exactly one of stack_name or provisional_path")
 
-    ruling = "downgraded from unattended to attended mode; subsequent gates require human approval"
-
     if stack_name:
         stack = load_stack(state_root, stack_name)
         was_unattended = bool(stack.get("unattended"))
         if was_unattended:
             stack.pop("unattended", None)
             save_stack(state_root, stack_name, stack, now=now)
-            append_decision(
-                stack_dir(state_root, stack_name) / "decisions.md",
-                touchpoint=stack["phase"],
-                branch="-",
-                reply="attend",
-                ruling=ruling,
-                reason="human requested attended mode",
-                cost_if_wrong="none; subsequent gates pause for human approval",
-                now=now,
+            _append_attend_decision(
+                stack_dir(state_root, stack_name) / "decisions.md", stack["phase"], now
             )
         return {
             "status": "OK",
@@ -616,16 +622,7 @@ def downgrade_to_attended(
     prov_dir = validate_provisional_path(state_root, provisional_path)
     was_unattended = is_provisional_unattended(prov_dir)
     if was_unattended:
-        append_decision(
-            prov_dir / "decisions.md",
-            touchpoint="Start",
-            branch="-",
-            reply="attend",
-            ruling=ruling,
-            reason="human requested attended mode",
-            cost_if_wrong="none; subsequent gates pause for human approval",
-            now=now,
-        )
+        _append_attend_decision(prov_dir / "decisions.md", "Start", now)
     return {
         "status": "OK",
         "target": "provisional",

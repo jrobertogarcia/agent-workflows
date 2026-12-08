@@ -98,6 +98,25 @@ def _find_branch_match(
     return None
 
 
+def _check_branch_conflict(
+    named_stack: str,
+    branch_match: tuple[str, dict[str, Any]] | None,
+    current_branch: str | None,
+) -> dict[str, Any] | None:
+    if branch_match is None:
+        return None
+    b_stack, b_layer = branch_match
+    if b_stack != named_stack and b_layer.get("status") != "RELEASED":
+        return {
+            "status": "AMBIGUOUS",
+            "reason": "stack_branch_conflict",
+            "named_stack": named_stack,
+            "branch_stack": b_stack,
+            "current_branch": current_branch,
+        }
+    return None
+
+
 def locate(
     state_root: str | Path,
     *,
@@ -150,16 +169,9 @@ def locate(
                 "stack_name": stack_name,
                 "stacks": sorted(stacks.keys()),
             }
-        if branch_match is not None:
-            b_stack, b_layer = branch_match
-            if b_stack != stack_name and b_layer.get("status") != "RELEASED":
-                return {
-                    "status": "AMBIGUOUS",
-                    "reason": "stack_branch_conflict",
-                    "named_stack": stack_name,
-                    "branch_stack": b_stack,
-                    "current_branch": current_branch,
-                }
+        conflict = _check_branch_conflict(stack_name, branch_match, current_branch)
+        if conflict is not None:
+            return conflict
         located_name = stack_name
         matched_by = "explicit_stack"
     elif remainder:
@@ -167,16 +179,9 @@ def locate(
         first_token = parts[0]
         rest = parts[1].strip() if len(parts) > 1 else ""
         if first_token in stacks:
-            if branch_match is not None:
-                b_stack, b_layer = branch_match
-                if b_stack != first_token and b_layer.get("status") != "RELEASED":
-                    return {
-                        "status": "AMBIGUOUS",
-                        "reason": "stack_branch_conflict",
-                        "named_stack": first_token,
-                        "branch_stack": b_stack,
-                        "current_branch": current_branch,
-                    }
+            conflict = _check_branch_conflict(first_token, branch_match, current_branch)
+            if conflict is not None:
+                return conflict
             located_name = first_token
             matched_by = "leading_token"
             remainder = rest
@@ -366,6 +371,99 @@ def reconcile(
     }
 
 
+def _check_clean_worktree(runner: GitRunner, worktree: str | Path) -> dict[str, Any] | None:
+    status_res = runner(["status", "--porcelain", "--untracked-files=all"], worktree)
+    if status_res.returncode != 0:
+        raise ControlPlaneError(f"git status failed: {status_res.stderr.strip()}")
+    dirty_paths = [line for line in status_res.stdout.splitlines() if line.strip()]
+    if dirty_paths:
+        return {"status": "HALT", "check": 0, "reason": "dirty_worktree", "dirty_paths": dirty_paths}
+
+    git_dir_res = runner(["rev-parse", "--git-dir"], worktree)
+    if git_dir_res.returncode != 0:
+        raise ControlPlaneError(f"git rev-parse --git-dir failed: {git_dir_res.stderr.strip()}")
+    git_dir_path = Path(git_dir_res.stdout.strip())
+    if not git_dir_path.is_absolute():
+        git_dir_path = (Path(worktree) / git_dir_path).resolve()
+    in_progress = [m for m in IN_PROGRESS_MARKERS if (git_dir_path / m).exists()]
+    if in_progress:
+        return {
+            "status": "HALT",
+            "check": 0,
+            "reason": "in_progress_git_operation",
+            "in_progress": in_progress,
+        }
+    return None
+
+
+def _check_branch_anchor(
+    runner: GitRunner, worktree: str | Path, expected_branch: str
+) -> dict[str, Any] | None:
+    branch_res = runner(["branch", "--show-current"], worktree)
+    if branch_res.returncode != 0:
+        raise ControlPlaneError(f"git branch --show-current failed: {branch_res.stderr.strip()}")
+    actual_branch = branch_res.stdout.strip()
+    if not actual_branch:
+        return {
+            "status": "HALT",
+            "check": 1,
+            "reason": "detached_head",
+            "detached_head": True,
+            "expected_branch": expected_branch,
+            "actual_branch": None,
+        }
+    if actual_branch != expected_branch:
+        return {
+            "status": "HALT",
+            "check": 1,
+            "reason": "wrong_branch",
+            "detached_head": False,
+            "expected_branch": expected_branch,
+            "actual_branch": actual_branch,
+        }
+    return None
+
+
+def _check_base_sync(
+    runner: GitRunner,
+    worktree: str | Path,
+    anchor: dict[str, Any],
+    layers: list[dict[str, Any]],
+    head_sha: str,
+    tip_adopted: bool,
+) -> dict[str, Any] | None:
+    target = anchor["target_branch"]
+    base_sha = anchor["base_sha"]
+    sync_res = runner(["merge-base", "--is-ancestor", target, base_sha], worktree)
+    if sync_res.returncode == 0:
+        return None
+
+    layer_branches = {lyr["branch"] for lyr in layers}
+    is_layer_target = target in layer_branches
+    rewritten_res = runner(["merge-base", "--is-ancestor", base_sha, target], worktree)
+    upstream_rewritten = rewritten_res.returncode != 0
+    unpushed_trunk: list[str] = []
+    if not is_layer_target:
+        origin_ref = f"origin/{target}"
+        has_origin = runner(["rev-parse", "--verify", "--quiet", origin_ref], worktree)
+        if has_origin.returncode == 0:
+            rev_res = runner(["rev-list", "--oneline", f"{origin_ref}..{target}"], worktree)
+            if rev_res.returncode == 0:
+                unpushed_trunk = [line for line in rev_res.stdout.splitlines() if line.strip()]
+    return {
+        "status": "NEEDS_REBASE",
+        "check": 4,
+        "base_in_sync": False,
+        "target_branch": target,
+        "base_sha": base_sha,
+        "head_sha": head_sha,
+        "tip_adopted": tip_adopted,
+        "is_layer_target": is_layer_target,
+        "upstream_rewritten": upstream_rewritten,
+        "unpushed_trunk_commits": unpushed_trunk,
+    }
+
+
 def drift_check(
     state_root: str | Path,
     stack_name: str,
@@ -395,59 +493,14 @@ def drift_check(
     anchor = state["git_anchor"]
     phase = state["lifecycle"]["phase"]
 
-    # Check 0: Clean tree and no in-progress git operation
-    status_res = runner(["status", "--porcelain", "--untracked-files=all"], worktree)
-    if status_res.returncode != 0:
-        raise ControlPlaneError(f"git status failed: {status_res.stderr.strip()}")
-    dirty_paths = [line for line in status_res.stdout.splitlines() if line.strip()]
-    if dirty_paths:
-        return {
-            "status": "HALT",
-            "check": 0,
-            "reason": "dirty_worktree",
-            "dirty_paths": dirty_paths,
-        }
+    halt = _check_clean_worktree(runner, worktree)
+    if halt is not None:
+        return halt
 
-    git_dir_res = runner(["rev-parse", "--git-dir"], worktree)
-    if git_dir_res.returncode != 0:
-        raise ControlPlaneError(f"git rev-parse --git-dir failed: {git_dir_res.stderr.strip()}")
-    git_dir_path = Path(git_dir_res.stdout.strip())
-    if not git_dir_path.is_absolute():
-        git_dir_path = (Path(worktree) / git_dir_path).resolve()
-    in_progress = [m for m in IN_PROGRESS_MARKERS if (git_dir_path / m).exists()]
-    if in_progress:
-        return {
-            "status": "HALT",
-            "check": 0,
-            "reason": "in_progress_git_operation",
-            "in_progress": in_progress,
-        }
+    halt = _check_branch_anchor(runner, worktree, anchor["branch"])
+    if halt is not None:
+        return halt
 
-    # Check 1: Branch matches git_anchor.branch
-    branch_res = runner(["branch", "--show-current"], worktree)
-    if branch_res.returncode != 0:
-        raise ControlPlaneError(f"git branch --show-current failed: {branch_res.stderr.strip()}")
-    actual_branch = branch_res.stdout.strip()
-    if not actual_branch:
-        return {
-            "status": "HALT",
-            "check": 1,
-            "reason": "detached_head",
-            "detached_head": True,
-            "expected_branch": anchor["branch"],
-            "actual_branch": None,
-        }
-    if actual_branch != anchor["branch"]:
-        return {
-            "status": "HALT",
-            "check": 1,
-            "reason": "wrong_branch",
-            "detached_head": False,
-            "expected_branch": anchor["branch"],
-            "actual_branch": actual_branch,
-        }
-
-    # Checks 2-3: Tip comparison
     head_res = runner(["rev-parse", "HEAD"], worktree)
     if head_res.returncode != 0:
         raise ControlPlaneError(f"git rev-parse HEAD failed: {head_res.stderr.strip()}")
@@ -487,51 +540,18 @@ def drift_check(
                 "commits": commits,
             }
 
-    # Check 4: Base check (strictly read-only detection)
-    base_in_sync = True
     if not skip_base_check:
-        target = anchor["target_branch"]
-        base_sha = anchor["base_sha"]
-        sync_res = runner(["merge-base", "--is-ancestor", target, base_sha], worktree)
-        if sync_res.returncode != 0:
-            layer_branches = {lyr["branch"] for lyr in layers}
-            is_layer_target = target in layer_branches
-            rewritten_res = runner(["merge-base", "--is-ancestor", base_sha, target], worktree)
-            upstream_rewritten = rewritten_res.returncode != 0
-            unpushed_trunk: list[str] = []
-            if not is_layer_target:
-                origin_ref = f"origin/{target}"
-                has_origin = runner(["rev-parse", "--verify", "--quiet", origin_ref], worktree)
-                if has_origin.returncode == 0:
-                    rev_res = runner(["rev-list", "--oneline", f"{origin_ref}..{target}"], worktree)
-                    if rev_res.returncode == 0:
-                        unpushed_trunk = [
-                            line for line in rev_res.stdout.splitlines() if line.strip()
-                        ]
-            return {
-                "status": "NEEDS_REBASE",
-                "check": 4,
-                "base_in_sync": False,
-                "target_branch": target,
-                "base_sha": base_sha,
-                "head_sha": head_sha,
-                "tip_adopted": tip_adopted,
-                "is_layer_target": is_layer_target,
-                "upstream_rewritten": upstream_rewritten,
-                "unpushed_trunk_commits": unpushed_trunk,
-            }
+        rebase_needed = _check_base_sync(runner, worktree, anchor, layers, head_sha, tip_adopted)
+        if rebase_needed is not None:
+            return rebase_needed
 
-    # Check 5: Resume mapping
-    resume_pass: str | None = None
-    resume_step: str | None = None
-    if phase == "IMPLEMENTING":
-        resume_pass = state["lifecycle"]["pass"]
-        resume_step = PASS_TO_STEP[resume_pass]
+    resume_pass = state["lifecycle"]["pass"] if phase == "IMPLEMENTING" else None
+    resume_step = PASS_TO_STEP[resume_pass] if resume_pass is not None else None
 
     return {
         "status": "OK",
         "check": 5,
-        "base_in_sync": base_in_sync,
+        "base_in_sync": True,
         "skip_base_check": skip_base_check,
         "head_sha": head_sha,
         "tip_adopted": tip_adopted,

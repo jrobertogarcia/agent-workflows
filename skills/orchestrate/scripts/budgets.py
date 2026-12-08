@@ -143,6 +143,34 @@ def _validate_loop_args(
             raise ValueError(f"{counter} requires stack_name")
 
 
+def _loop_payload(
+    *,
+    counter: str,
+    count: int,
+    cap: int,
+    exceeded: bool,
+    stack_name: str | None = None,
+    branch: str | None = None,
+    done: bool | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": "BUDGET_EXCEEDED" if exceeded else "OK",
+        "counter": counter,
+        "count": count,
+        "cap": cap,
+        "at_cap": count >= cap,
+        "exceeded": exceeded,
+        "ok": not exceeded,
+    }
+    if stack_name is not None:
+        payload["stack_name"] = stack_name
+    if branch is not None:
+        payload["branch"] = branch
+    if done is not None:
+        payload["done"] = done
+    return payload
+
+
 def get_loop_counter(
     state_root: str | Path,
     *,
@@ -155,48 +183,21 @@ def get_loop_counter(
     _validate_loop_args(counter, stack_name, branch)
     if counter == "plan_redispatch":
         assert branch is not None
-        state = load_state(state_root, branch)
-        count = int(state["loop_counters"]["plan_redispatch_count"])
-        return {
-            "status": "OK" if count <= cap else "BUDGET_EXCEEDED",
-            "counter": counter,
-            "branch": branch,
-            "count": count,
-            "cap": cap,
-            "at_cap": count >= cap,
-            "exceeded": count > cap,
-            "ok": count <= cap,
-        }
+        count = int(load_state(state_root, branch)["loop_counters"]["plan_redispatch_count"])
+        return _loop_payload(counter=counter, branch=branch, count=count, cap=cap, exceeded=count > cap)
 
     assert stack_name is not None
-    stack = load_stack(state_root, stack_name)
-    lc = stack["loop_counters"]
+    lc = load_stack(state_root, stack_name)["loop_counters"]
     if counter == "close_out_reinventory":
         count = int(lc["close_out_reinventory_count"])
-        return {
-            "status": "OK" if count <= cap else "BUDGET_EXCEEDED",
-            "counter": counter,
-            "stack_name": stack_name,
-            "count": count,
-            "cap": cap,
-            "at_cap": count >= cap,
-            "exceeded": count > cap,
-            "ok": count <= cap,
-        }
+        return _loop_payload(
+            counter=counter, stack_name=stack_name, count=count, cap=cap, exceeded=count > cap
+        )
 
     done = bool(lc["story_rerun_done"])
-    count = 1 if done else 0
-    return {
-        "status": "OK",
-        "counter": counter,
-        "stack_name": stack_name,
-        "done": done,
-        "count": count,
-        "cap": 1,
-        "at_cap": done,
-        "exceeded": False,
-        "ok": True,
-    }
+    return _loop_payload(
+        counter=counter, stack_name=stack_name, count=1 if done else 0, cap=1, exceeded=False, done=done
+    )
 
 
 def increment_loop_counter(
@@ -219,17 +220,7 @@ def increment_loop_counter(
         count = int(state["loop_counters"]["plan_redispatch_count"]) + 1
         state["loop_counters"]["plan_redispatch_count"] = count
         save_state(state_root, branch, state, now=now)
-        exceeded = count > cap
-        return {
-            "status": "BUDGET_EXCEEDED" if exceeded else "OK",
-            "counter": counter,
-            "branch": branch,
-            "count": count,
-            "cap": cap,
-            "at_cap": count >= cap,
-            "exceeded": exceeded,
-            "ok": not exceeded,
-        }
+        return _loop_payload(counter=counter, branch=branch, count=count, cap=cap, exceeded=count > cap)
 
     assert stack_name is not None
     stack = load_stack(state_root, stack_name)
@@ -239,34 +230,22 @@ def increment_loop_counter(
         count = int(lc["close_out_reinventory_count"]) + 1
         lc["close_out_reinventory_count"] = count
         save_stack(state_root, stack_name, stack, now=now)
-        exceeded = count > cap
-        return {
-            "status": "BUDGET_EXCEEDED" if exceeded else "OK",
-            "counter": counter,
-            "stack_name": stack_name,
-            "count": count,
-            "cap": cap,
-            "at_cap": count >= cap,
-            "exceeded": exceeded,
-            "ok": not exceeded,
-        }
+        return _loop_payload(
+            counter=counter, stack_name=stack_name, count=count, cap=cap, exceeded=count > cap
+        )
 
     already_done = bool(lc["story_rerun_done"])
     if not already_done:
         lc["story_rerun_done"] = True
         save_stack(state_root, stack_name, stack, now=now)
-    exceeded = already_done
-    return {
-        "status": "BUDGET_EXCEEDED" if exceeded else "OK",
-        "counter": counter,
-        "stack_name": stack_name,
-        "done": True,
-        "count": 2 if already_done else 1,
-        "cap": 1,
-        "at_cap": True,
-        "exceeded": exceeded,
-        "ok": not exceeded,
-    }
+    return _loop_payload(
+        counter=counter,
+        stack_name=stack_name,
+        count=2 if already_done else 1,
+        cap=1,
+        exceeded=already_done,
+        done=True,
+    )
 
 
 def reset_loop_counter(
