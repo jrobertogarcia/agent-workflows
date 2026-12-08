@@ -105,25 +105,23 @@ def _cmd_stack(args: argparse.Namespace) -> int:
         raw = _read_json_input(args.file, args.json_data)
         saved = save_stack(root, args.stack, raw, now=args.now)
         return _emit({"status": "OK", "stack": saved})
-    if args.subcmd == "update":
-        stack = load_stack(root, args.stack)
-        if args.phase is not None:
-            stack["phase"] = args.phase
-        if args.clear_blocked:
-            stack["blocked"] = None
-        elif args.blocked is not None:
-            stack["blocked"] = args.blocked
-        if args.clear_active_layer_index:
-            stack["active_layer_index"] = None
-        elif args.active_layer_index is not None:
-            stack["active_layer_index"] = args.active_layer_index
-        if args.git_common_dir is not None:
-            stack["git_common_dir"] = args.git_common_dir
-        if args.layers_json is not None:
-            stack["layers"] = json.loads(args.layers_json)
-        saved = save_stack(root, args.stack, stack, now=args.now)
-        return _emit({"status": "OK", "stack": saved})
-    raise ValueError(f"Unknown stack subcommand: {args.subcmd}")
+    stack = load_stack(root, args.stack)
+    if args.phase is not None:
+        stack["phase"] = args.phase
+    if args.clear_blocked:
+        stack["blocked"] = None
+    elif args.blocked is not None:
+        stack["blocked"] = args.blocked
+    if args.clear_active_layer_index:
+        stack["active_layer_index"] = None
+    elif args.active_layer_index is not None:
+        stack["active_layer_index"] = args.active_layer_index
+    if args.git_common_dir is not None:
+        stack["git_common_dir"] = args.git_common_dir
+    if args.layers_json is not None:
+        stack["layers"] = json.loads(args.layers_json)
+    saved = save_stack(root, args.stack, stack, now=args.now)
+    return _emit({"status": "OK", "stack": saved})
 
 
 def _cmd_state(args: argparse.Namespace) -> int:
@@ -152,35 +150,33 @@ def _cmd_state(args: argparse.Namespace) -> int:
         loaded = load_state(root, args.branch)
         saved = save_state(root, args.branch, loaded, now=args.now)
         return _emit({"status": "OK", "state": saved})
-    if args.subcmd == "transition":
-        current = load_state(root, args.branch)
-        approved_sha: Any = _UNSET
-        if args.clear_approved_sha:
-            approved_sha = None
-        elif args.approved_sha is not None:
-            approved_sha = args.approved_sha
-        last_verdict: Any = _UNSET
-        if args.clear_last_verdict:
-            last_verdict = None
-        elif args.last_verdict is not None:
-            last_verdict = args.last_verdict
-        updated = transition_state(
-            current,
-            args.to,
-            pass_name=args.pass_name,
-            branch_tip_sha=args.tip_sha,
-            base_sha=args.base_sha,
-            approved_sha=approved_sha,
-            gate_1=args.gate_1,
-            gate_2=args.gate_2,
-            reset_retries=args.reset_retries,
-            increment_retries=args.increment_retries,
-            last_verdict=last_verdict,
-            now=args.now,
-        )
-        saved = save_state(root, args.branch, updated, now=args.now)
-        return _emit({"status": "OK", "state": saved})
-    raise ValueError(f"Unknown state subcommand: {args.subcmd}")
+    current = load_state(root, args.branch)
+    approved_sha: Any = _UNSET
+    if args.clear_approved_sha:
+        approved_sha = None
+    elif args.approved_sha is not None:
+        approved_sha = args.approved_sha
+    last_verdict: Any = _UNSET
+    if args.clear_last_verdict:
+        last_verdict = None
+    elif args.last_verdict is not None:
+        last_verdict = args.last_verdict
+    updated = transition_state(
+        current,
+        args.to,
+        pass_name=args.pass_name,
+        branch_tip_sha=args.tip_sha,
+        base_sha=args.base_sha,
+        approved_sha=approved_sha,
+        gate_1=args.gate_1,
+        gate_2=args.gate_2,
+        reset_retries=args.reset_retries,
+        increment_retries=args.increment_retries,
+        last_verdict=last_verdict,
+        now=args.now,
+    )
+    saved = save_state(root, args.branch, updated, now=args.now)
+    return _emit({"status": "OK", "state": saved})
 
 
 def _cmd_lock(args: argparse.Namespace) -> int:
@@ -206,10 +202,8 @@ def _cmd_lock(args: argparse.Namespace) -> int:
                 force=args.force,
             )
         )
-    if args.subcmd == "status":
-        info = lock_status(s_dir, ttl_seconds=args.ttl, now=args.now)
-        return _emit({"status": "OK", **info})
-    raise ValueError(f"Unknown lock subcommand: {args.subcmd}")
+    info = lock_status(s_dir, ttl_seconds=args.ttl, now=args.now)
+    return _emit({"status": "OK", **info})
 
 
 def _cmd_budget(args: argparse.Namespace) -> int:
@@ -219,17 +213,15 @@ def _cmd_budget(args: argparse.Namespace) -> int:
         return _emit(check_budgets(stack, branch=args.branch, now=args.now))
     if args.subcmd == "increment":
         return _emit(record_dispatch(root, args.stack, branch=args.branch, now=args.now))
-    if args.subcmd == "reset":
-        return _emit(
-            reset_budgets(
-                root,
-                args.stack,
-                reset_clock=not args.keep_clock,
-                reset_counts=not args.keep_counts,
-                now=args.now,
-            )
+    return _emit(
+        reset_budgets(
+            root,
+            args.stack,
+            reset_clock=not args.keep_clock,
+            reset_counts=not args.keep_counts,
+            now=args.now,
         )
-    raise ValueError(f"Unknown budget subcommand: {args.subcmd}")
+    )
 
 
 def _cmd_loop(args: argparse.Namespace) -> int:
@@ -255,17 +247,15 @@ def _cmd_loop(args: argparse.Namespace) -> int:
                 cap=args.cap,
             )
         )
-    if args.subcmd == "reset":
-        return _emit(
-            reset_loop_counter(
-                root,
-                counter=args.counter,
-                stack_name=args.stack,
-                branch=args.branch,
-                now=args.now,
-            )
+    return _emit(
+        reset_loop_counter(
+            root,
+            counter=args.counter,
+            stack_name=args.stack,
+            branch=args.branch,
+            now=args.now,
         )
-    raise ValueError(f"Unknown loop subcommand: {args.subcmd}")
+    )
 
 
 def _cmd_attend(args: argparse.Namespace) -> int:
@@ -317,18 +307,16 @@ def _cmd_boot(args: argparse.Namespace) -> int:
                 now=args.now,
             )
         )
-    if args.subcmd == "drift":
-        worktree = args.worktree or str(Path.cwd())
-        return _emit(
-            drift_check(
-                root,
-                args.stack,
-                worktree=worktree,
-                skip_base_check=args.skip_base_check,
-                now=args.now,
-            )
+    worktree = args.worktree or str(Path.cwd())
+    return _emit(
+        drift_check(
+            root,
+            args.stack,
+            worktree=worktree,
+            skip_base_check=args.skip_base_check,
+            now=args.now,
         )
-    raise ValueError(f"Unknown boot subcommand: {args.subcmd}")
+    )
 
 
 def _cmd_archive(args: argparse.Namespace) -> int:
