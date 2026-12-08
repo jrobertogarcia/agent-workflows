@@ -1197,6 +1197,87 @@ class ProjectCompilationTests(SetupTestCase):
         for rule in (project / ".cursor" / "rules" / "skill-00.mdc", project / ".windsurf" / "rules" / "skill-00.md"):
             self.assertIn("Rubric text", rule.read_text(encoding="utf-8"))
 
+    def test_compile_project_inlines_sibling_doc_once_when_referenced_multiple_times(self):
+        other = self.add_skill("other-skill")
+        (other / "shared.md").write_text("## Shared Checklist\n\nShared body\n", encoding="utf-8")
+        consumer = self.add_skill("consumer-skill")
+        (consumer / "SKILL.md").write_text(
+            "---\nname: consumer-skill\ndescription: Consumer\n---\n\n"
+            "See `../other-skill/shared.md` first, and also `../other-skill/shared.md` again.\n",
+            encoding="utf-8",
+        )
+        project = self.root / "project"
+        project.mkdir()
+
+        self.run_quiet(setup.compile_project, self.skills_dir, project, self.fs)
+
+        for rule in (
+            project / ".cursor" / "rules" / "consumer-skill.mdc",
+            project / ".windsurf" / "rules" / "consumer-skill.md",
+        ):
+            content = rule.read_text(encoding="utf-8")
+            self.assertEqual(content.count("## Shared Checklist"), 1)
+            self.assertEqual(content.count("Shared body"), 1)
+
+    def test_compile_project_raises_on_missing_sibling_doc(self):
+        self.add_skill("other-skill")
+        consumer = self.add_skill("consumer-skill")
+        (consumer / "SKILL.md").write_text(
+            "---\nname: consumer-skill\ndescription: Consumer\n---\n\n"
+            "See `../other-skill/missing.md`.\n",
+            encoding="utf-8",
+        )
+        project = self.root / "project"
+        project.mkdir()
+
+        with self.assertRaises(setup.WorkflowSetupError) as ctx:
+            self.run_quiet(setup.compile_project, self.skills_dir, project, self.fs)
+
+        self.assertIn("missing sibling doc", str(ctx.exception))
+
+    def test_compile_project_rejects_sibling_doc_symlink_escaping_skills_dir(self):
+        self.requires_symlink_support()
+        outside = self.root / "secret.md"
+        outside.write_text("TOP SECRET", encoding="utf-8")
+        other = self.add_skill("other-skill")
+        os.symlink(outside, other / "escape.md")
+        consumer = self.add_skill("consumer-skill")
+        (consumer / "SKILL.md").write_text(
+            "---\nname: consumer-skill\ndescription: Consumer\n---\n\n"
+            "See `../other-skill/escape.md`.\n",
+            encoding="utf-8",
+        )
+        project = self.root / "project"
+        project.mkdir()
+
+        with self.assertRaises(setup.WorkflowSetupError) as ctx:
+            self.run_quiet(setup.compile_project, self.skills_dir, project, self.fs)
+
+        self.assertIn("outside skills directory", str(ctx.exception))
+        self.assertFalse((project / ".cursor" / "rules" / "consumer-skill.mdc").exists())
+
+    def test_compile_project_real_repo_inlines_canonical_review_guidelines_once(self):
+        repo_skills = Path(setup.__file__).resolve().parent / "skills"
+        project = self.root / "real-project"
+        project.mkdir()
+
+        self.run_quiet(setup.compile_project, repo_skills, project, self.fs)
+
+        for skill_name in ("review-branch", "review-pr"):
+            for rule in (
+                project / ".cursor" / "rules" / f"{skill_name}.mdc",
+                project / ".windsurf" / "rules" / f"{skill_name}.md",
+            ):
+                with self.subTest(skill=skill_name, rule=rule.name):
+                    content = rule.read_text(encoding="utf-8")
+                    self.assertEqual(content.count("## Code Review Principles & Guidelines"), 1)
+                    self.assertIn("#### 3) Security", content)
+                    self.assertIn("#### 11) Change-Level Test Quality & Documentation", content)
+                    self.assertLess(
+                        content.index("## Verdict Rules"),
+                        content.index("## Code Review Principles & Guidelines"),
+                    )
+
     def test_compile_project_skips_orchestrate_and_cleans_its_old_rule(self):
         self.add_skill("skill-00")
         self.add_skill("orchestrate")
