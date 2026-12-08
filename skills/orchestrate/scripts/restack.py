@@ -241,6 +241,106 @@ def rollback_refs(
     }
 
 
+def _verify_restack_patch_ids(
+    worktree: str | Path,
+    layers: list[str],
+    *,
+    base_layer: str | None,
+    squash_merged_onto_trunk: bool,
+    resolved_snapshot: Path,
+    git: GitRunner,
+) -> dict[str, Any] | None:
+    for idx, layer in enumerate(layers):
+        if idx == 0:
+            parent_for_layer = None if squash_merged_onto_trunk else base_layer
+        else:
+            parent_for_layer = layers[idx - 1]
+        if parent_for_layer is None:
+            continue
+        if not _rev_parse(worktree, f"origin/{parent_for_layer}", git):
+            continue
+        if not _rev_parse(worktree, f"origin/{layer}", git):
+            continue
+        cmp = compare_patch_ids(
+            worktree,
+            f"{parent_for_layer}..{layer}",
+            f"origin/{parent_for_layer}..origin/{layer}",
+            git_runner=git,
+        )
+        if not cmp["match"]:
+            rollback_refs(worktree, resolved_snapshot, git_runner=git)
+            return {
+                "status": "HALT",
+                "reason": "patch_id_mismatch",
+                "layer": layer,
+                "parent": parent_for_layer,
+                "local_patch_ids": cmp["local_patch_ids"],
+                "remote_patch_ids": cmp["remote_patch_ids"],
+                "rolled_back": True,
+                "snapshot_path": str(resolved_snapshot),
+            }
+    return None
+
+
+def _verify_restack_cherry_pick(
+    worktree: str | Path,
+    layers: list[str],
+    trunk: str,
+    *,
+    squash_merged_onto_trunk: bool,
+    old_base_sha: str | None,
+    resolved_snapshot: Path,
+    git: GitRunner,
+) -> dict[str, Any] | None:
+    fetch_res = git(["fetch", "origin"], worktree)
+    if fetch_res.returncode != 0:
+        rollback_refs(worktree, resolved_snapshot, git_runner=git)
+        return {
+            "status": "HALT",
+            "reason": "fetch_failed",
+            "rolled_back": True,
+            "snapshot_path": str(resolved_snapshot),
+            "error": _proc_error(fetch_res, "git fetch origin failed"),
+        }
+    for layer in layers:
+        if not _rev_parse(worktree, f"origin/{layer}", git):
+            continue
+        cp_cmd = [
+            "log",
+            "--oneline",
+            "--cherry-pick",
+            "--right-only",
+            f"{layer}...origin/{layer}",
+            "--not",
+            f"origin/{trunk}",
+        ]
+        if squash_merged_onto_trunk and old_base_sha:
+            cp_cmd.append(old_base_sha)
+        cp_res = git(cp_cmd, worktree)
+        if cp_res.returncode != 0:
+            rollback_refs(worktree, resolved_snapshot, git_runner=git)
+            return {
+                "status": "HALT",
+                "reason": "cherry_pick_check_failed",
+                "layer": layer,
+                "rolled_back": True,
+                "snapshot_path": str(resolved_snapshot),
+                "error": _proc_error(cp_res, "cherry-pick check failed"),
+            }
+        commits = [line.strip() for line in cp_res.stdout.splitlines() if line.strip()]
+        if commits:
+            rollback_refs(worktree, resolved_snapshot, git_runner=git)
+            return {
+                "status": "HALT",
+                "reason": "unintegrated_remote_commits",
+                "layer": layer,
+                "commits": commits,
+                "rolled_back": True,
+                "snapshot_path": str(resolved_snapshot),
+            }
+    return None
+
+
 def restack_layers(
     worktree: str | Path,
     layers: list[str],
@@ -323,7 +423,6 @@ def restack_layers(
     snap_refs: dict[str, str] = snap_info["snapshot"]["refs"]
     orig_branch: str | None = snap_info["snapshot"]["orig_branch"]
 
-    # Rebase bottom-up using --onto
     for idx, layer in enumerate(layers):
         if idx == 0:
             new_parent = first_new_parent
@@ -348,7 +447,6 @@ def restack_layers(
                 "error": _proc_error(rb_res, f"git rebase --onto failed on {layer}"),
             }
 
-    # Restore original checked-out branch
     if orig_branch:
         co_res = git(["checkout", orig_branch], worktree)
         if co_res.returncode != 0:
@@ -362,7 +460,6 @@ def restack_layers(
                 "error": _proc_error(co_res, f"git checkout {orig_branch} failed"),
             }
 
-    # Verify base_layer did not move from approved_sha
     if approved_sha and base_layer:
         actual_base = _rev_parse(worktree, f"refs/heads/{base_layer}", git)
         if actual_base != approved_sha:
@@ -377,87 +474,30 @@ def restack_layers(
                 "snapshot_path": str(resolved_snapshot),
             }
 
-    # Patch-id preservation check for moved upper layers with open parent
     if not skip_patch_id_check:
-        for idx, layer in enumerate(layers):
-            parent_for_layer: str | None
-            if idx == 0:
-                parent_for_layer = None if squash_merged_onto_trunk else base_layer
-            else:
-                parent_for_layer = layers[idx - 1]
-            if parent_for_layer is None:
-                continue
-            if not _rev_parse(worktree, f"origin/{parent_for_layer}", git):
-                continue
-            if not _rev_parse(worktree, f"origin/{layer}", git):
-                continue
-            cmp = compare_patch_ids(
-                worktree,
-                f"{parent_for_layer}..{layer}",
-                f"origin/{parent_for_layer}..origin/{layer}",
-                git_runner=git,
-            )
-            if not cmp["match"]:
-                rollback_refs(worktree, resolved_snapshot, git_runner=git)
-                return {
-                    "status": "HALT",
-                    "reason": "patch_id_mismatch",
-                    "layer": layer,
-                    "parent": parent_for_layer,
-                    "local_patch_ids": cmp["local_patch_ids"],
-                    "remote_patch_ids": cmp["remote_patch_ids"],
-                    "rolled_back": True,
-                    "snapshot_path": str(resolved_snapshot),
-                }
+        halt = _verify_restack_patch_ids(
+            worktree,
+            layers,
+            base_layer=base_layer,
+            squash_merged_onto_trunk=squash_merged_onto_trunk,
+            resolved_snapshot=resolved_snapshot,
+            git=git,
+        )
+        if halt is not None:
+            return halt
 
-    # Fetch and cherry-pick check on upper layers
     if not skip_fetch:
-        fetch_res = git(["fetch", "origin"], worktree)
-        if fetch_res.returncode != 0:
-            rollback_refs(worktree, resolved_snapshot, git_runner=git)
-            return {
-                "status": "HALT",
-                "reason": "fetch_failed",
-                "rolled_back": True,
-                "snapshot_path": str(resolved_snapshot),
-                "error": _proc_error(fetch_res, "git fetch origin failed"),
-            }
-        for layer in layers:
-            if not _rev_parse(worktree, f"origin/{layer}", git):
-                continue
-            cp_cmd = [
-                "log",
-                "--oneline",
-                "--cherry-pick",
-                "--right-only",
-                f"{layer}...origin/{layer}",
-                "--not",
-                f"origin/{trunk}",
-            ]
-            if squash_merged_onto_trunk and old_base_sha:
-                cp_cmd.append(old_base_sha)
-            cp_res = git(cp_cmd, worktree)
-            if cp_res.returncode != 0:
-                rollback_refs(worktree, resolved_snapshot, git_runner=git)
-                return {
-                    "status": "HALT",
-                    "reason": "cherry_pick_check_failed",
-                    "layer": layer,
-                    "rolled_back": True,
-                    "snapshot_path": str(resolved_snapshot),
-                    "error": _proc_error(cp_res, "cherry-pick check failed"),
-                }
-            commits = [line.strip() for line in cp_res.stdout.splitlines() if line.strip()]
-            if commits:
-                rollback_refs(worktree, resolved_snapshot, git_runner=git)
-                return {
-                    "status": "HALT",
-                    "reason": "unintegrated_remote_commits",
-                    "layer": layer,
-                    "commits": commits,
-                    "rolled_back": True,
-                    "snapshot_path": str(resolved_snapshot),
-                }
+        halt = _verify_restack_cherry_pick(
+            worktree,
+            layers,
+            trunk,
+            squash_merged_onto_trunk=squash_merged_onto_trunk,
+            old_base_sha=old_base_sha,
+            resolved_snapshot=resolved_snapshot,
+            git=git,
+        )
+        if halt is not None:
+            return halt
 
     leases: dict[str, str] = {}
     new_tips: dict[str, str | None] = {}

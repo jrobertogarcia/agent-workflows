@@ -186,54 +186,13 @@ def _render_comments_md(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def fetch_comments(
-    worktree: str | Path,
-    pr_number: int,
-    *,
-    output_path: str | Path | None = None,
-    state_root: str | Path | None = None,
-    branch: str | None = None,
-    reopen_text: str | None = None,
-    owner: str = "{owner}",
-    repo: str = "{repo}",
-    gh_runner: GhRunner | None = None,
-) -> dict[str, Any]:
-    """Fetch PR review threads, reviews, and conversation comments and render comments.md."""
-    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
-        raise ValueError(f"Invalid PR number: {pr_number!r}")
-
-    gh = gh_runner or default_gh_runner
-
-    thread_pages, halt = _run_graphql(
-        worktree, "reviewThreads", REVIEW_THREADS_QUERY, pr_number, owner=owner, repo=repo, gh=gh
-    )
-    if halt is not None:
-        return halt
-
-    review_pages, halt = _run_graphql(
-        worktree, "reviews", REVIEWS_QUERY, pr_number, owner=owner, repo=repo, gh=gh
-    )
-    if halt is not None:
-        return halt
-
-    comment_pages, halt = _run_graphql(
-        worktree, "comments", COMMENTS_QUERY, pr_number, owner=owner, repo=repo, gh=gh
-    )
-    if halt is not None:
-        return halt
-
-    pr_author = "[ghost]"
-    for page in comment_pages or []:
-        pr_node = _extract_pr_node(page)
-        if isinstance(pr_node.get("author"), dict) and pr_node["author"].get("login"):
-            pr_author = str(pr_node["author"]["login"])
-            break
-
-    actionable: list[dict[str, Any]] = []
-    pr_author_items: list[dict[str, Any]] = []
-
-    # 1. Review threads
-    for page in thread_pages or []:
+def _collect_review_threads(
+    thread_pages: list[dict[str, Any]],
+    pr_author: str,
+    actionable: list[dict[str, Any]],
+    pr_author_items: list[dict[str, Any]],
+) -> None:
+    for page in thread_pages:
         pr_node = _extract_pr_node(page)
         threads_conn = pr_node.get("reviewThreads")
         nodes = threads_conn.get("nodes") if isinstance(threads_conn, dict) else None
@@ -281,65 +240,106 @@ def fetch_comments(
                 )
             else:
                 loc = f"{path}:{line_num}" if line_num is not None else path
-                combined = "\n\n".join(c["body"] for c in parsed_comments)
                 pr_author_items.append(
                     {
                         "kind": "thread",
                         "author": pr_author,
                         "location": loc,
                         "url": parsed_comments[0]["url"],
-                        "body": combined,
+                        "body": "\n\n".join(c["body"] for c in parsed_comments),
                     }
                 )
 
-    # 2. Reviews
-    for page in review_pages or []:
+
+def _collect_flat_nodes(
+    pages: list[dict[str, Any]],
+    connection_key: str,
+    kind: str,
+    pr_author: str,
+    actionable: list[dict[str, Any]],
+    pr_author_items: list[dict[str, Any]],
+    *,
+    include_state: bool = False,
+) -> None:
+    for page in pages:
         pr_node = _extract_pr_node(page)
-        reviews_conn = pr_node.get("reviews")
-        nodes = reviews_conn.get("nodes") if isinstance(reviews_conn, dict) else None
-        for review in nodes or []:
-            if not isinstance(review, dict) or review.get("isMinimized"):
+        conn = pr_node.get(connection_key)
+        nodes = conn.get("nodes") if isinstance(conn, dict) else None
+        for node in nodes or []:
+            if not isinstance(node, dict) or node.get("isMinimized"):
                 continue
-            body = str(review.get("body") or "")
+            body = str(node.get("body") or "")
             if not body.strip():
                 continue
-            author = _author_login(review)
-            entry = {
-                "kind": "review body",
+            author = _author_login(node)
+            entry: dict[str, Any] = {
+                "kind": kind,
                 "author": author,
-                "state": str(review.get("state") or ""),
-                "url": str(review.get("url") or ""),
+                "url": str(node.get("url") or ""),
                 "body": body,
             }
+            if include_state:
+                entry["state"] = str(node.get("state") or "")
             if author != pr_author:
                 actionable.append(entry)
             else:
                 pr_author_items.append(entry)
 
-    # 3. Conversation comments
+
+def fetch_comments(
+    worktree: str | Path,
+    pr_number: int,
+    *,
+    output_path: str | Path | None = None,
+    state_root: str | Path | None = None,
+    branch: str | None = None,
+    reopen_text: str | None = None,
+    owner: str = "{owner}",
+    repo: str = "{repo}",
+    gh_runner: GhRunner | None = None,
+) -> dict[str, Any]:
+    """Fetch PR review threads, reviews, and conversation comments and render comments.md."""
+    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
+        raise ValueError(f"Invalid PR number: {pr_number!r}")
+
+    gh = gh_runner or default_gh_runner
+
+    thread_pages, halt = _run_graphql(
+        worktree, "reviewThreads", REVIEW_THREADS_QUERY, pr_number, owner=owner, repo=repo, gh=gh
+    )
+    if halt is not None:
+        return halt
+
+    review_pages, halt = _run_graphql(
+        worktree, "reviews", REVIEWS_QUERY, pr_number, owner=owner, repo=repo, gh=gh
+    )
+    if halt is not None:
+        return halt
+
+    comment_pages, halt = _run_graphql(
+        worktree, "comments", COMMENTS_QUERY, pr_number, owner=owner, repo=repo, gh=gh
+    )
+    if halt is not None:
+        return halt
+
+    pr_author = "[ghost]"
     for page in comment_pages or []:
         pr_node = _extract_pr_node(page)
-        comments_conn = pr_node.get("comments")
-        nodes = comments_conn.get("nodes") if isinstance(comments_conn, dict) else None
-        for comment in nodes or []:
-            if not isinstance(comment, dict) or comment.get("isMinimized"):
-                continue
-            body = str(comment.get("body") or "")
-            if not body.strip():
-                continue
-            author = _author_login(comment)
-            entry = {
-                "kind": "conversation",
-                "author": author,
-                "url": str(comment.get("url") or ""),
-                "body": body,
-            }
-            if author != pr_author:
-                actionable.append(entry)
-            else:
-                pr_author_items.append(entry)
+        if isinstance(pr_node.get("author"), dict) and pr_node["author"].get("login"):
+            pr_author = str(pr_node["author"]["login"])
+            break
 
-    # 4. Reopen text
+    actionable: list[dict[str, Any]] = []
+    pr_author_items: list[dict[str, Any]] = []
+
+    _collect_review_threads(thread_pages or [], pr_author, actionable, pr_author_items)
+    _collect_flat_nodes(
+        review_pages or [], "reviews", "review body", pr_author, actionable, pr_author_items, include_state=True
+    )
+    _collect_flat_nodes(
+        comment_pages or [], "comments", "conversation", pr_author, actionable, pr_author_items
+    )
+
     human_tier, human_body = _parse_reopen_text(reopen_text)
     if human_body:
         actionable.append(
