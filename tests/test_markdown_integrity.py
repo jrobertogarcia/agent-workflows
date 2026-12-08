@@ -231,32 +231,27 @@ class RegistryAndSkillReferenceTests(unittest.TestCase):
         ref_files = sorted(ORCHESTRATE_REFS_DIR.glob("*.md"))
         self.assertGreater(len(ref_files), 0)
         ref_stems = {p.stem for p in ref_files}
-        skill_names = {p.parent.name for p in SKILLS_DIR.glob("*/SKILL.md")}
 
         skill_text = ORCHESTRATE_SKILL_MD.read_text(encoding="utf-8")
         boot_section = _extract_section(skill_text, "Boot")
         paths_section = _extract_section(skill_text, "Paths")
 
-        for stem in sorted(ref_stems):
-            with self.subTest(ref=stem):
-                self.assertIn(f"<{stem}>", boot_section, f"<{stem}> missing from SKILL.md ## Boot")
-                self.assertIn(f"<{stem}>", paths_section, f"<{stem}> missing from SKILL.md ## Paths")
-
-        token_re = re.compile(r"<([a-z][a-z0-9-]*)>")
-        for prose_file in [ORCHESTRATE_SKILL_MD, *ref_files]:
-            text = prose_file.read_text(encoding="utf-8")
-            for match in token_re.finditer(text):
-                token = match.group(1)
-                if token in ref_stems:
-                    self.assertTrue(
-                        (ORCHESTRATE_REFS_DIR / f"{token}.md").is_file(),
-                        f"Missing reference file for <{token}> in {prose_file.name}",
-                    )
-                elif token in skill_names:
-                    self.assertTrue(
-                        (SKILLS_DIR / token / "SKILL.md").is_file(),
-                        f"Missing skill file for <{token}> in {prose_file.name}",
-                    )
+        boot_refs = set(re.findall(r"^- `<([a-z][a-z0-9-]*)>`:", boot_section, re.MULTILINE))
+        paths_line = next(
+            (line for line in paths_section.splitlines() if "references/<name>.md" in line),
+            "",
+        )
+        paths_refs = set(re.findall(r"`<([a-z][a-z0-9-]*)>`", paths_line))
+        self.assertEqual(
+            boot_refs,
+            ref_stems,
+            "SKILL.md ## Boot reference list does not match references/*.md bidirectionally",
+        )
+        self.assertEqual(
+            paths_refs,
+            ref_stems,
+            "SKILL.md ## Paths reference list does not match references/*.md bidirectionally",
+        )
 
     def test_dispatch_table_and_close_out_skill_references_resolve(self) -> None:
         dispatch_text = (ORCHESTRATE_REFS_DIR / "dispatch.md").read_text(encoding="utf-8")

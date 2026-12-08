@@ -138,6 +138,22 @@ class ReplayFixture:
             raise AssertionError(f"git {' '.join(args)} failed: {res.stderr or res.stdout}")
         return res.stdout.strip()
 
+    def patch_id(self, rev: str) -> str:
+        diff = _run(["git", "show", rev], cwd=self.work)
+        if diff.returncode != 0:
+            raise AssertionError(f"git show {rev} failed: {diff.stderr or diff.stdout}")
+        pid = subprocess.run(
+            ["git", "patch-id", "--stable"],
+            input=diff.stdout,
+            cwd=str(self.work),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if pid.returncode != 0 or not pid.stdout.strip():
+            raise AssertionError(f"git patch-id failed for {rev}: {pid.stderr or pid.stdout}")
+        return pid.stdout.strip().split()[0]
+
     def rev_parse(self, rev: str = "HEAD", cwd: Path | None = None) -> str:
         return self.git(["rev-parse", rev], cwd=cwd)
 
@@ -794,8 +810,10 @@ class OrchestrateReplayTests(unittest.TestCase):
         l0_sha = fx.commit_file("layer0.txt", "l0\n", "feat: layer 0")
         fx.git(["checkout", "-b", "feat/layer-1", "feat/layer-0"])
         l1_pre = fx.commit_file("layer1.txt", "l1\n", "feat: layer 1")
+        l1_pid = fx.patch_id(l1_pre)
         fx.git(["checkout", "-b", "feat/layer-2", "feat/layer-1"])
         l2_pre = fx.commit_file("layer2.txt", "l2\n", "feat: layer 2")
+        l2_pid = fx.patch_id(l2_pre)
 
         # Create secondary worktree holding local `main` behind origin/main
         stale_wt = fx.root / "stale-main-wt"
@@ -823,8 +841,14 @@ class OrchestrateReplayTests(unittest.TestCase):
         )
         self.assertEqual(rs["status"], "OK")
         self.assertTrue(Path(rs["snapshot_path"]).is_file())
-        self.assertNotEqual(fx.rev_parse("refs/heads/feat/layer-1"), l1_pre)
-        self.assertNotEqual(fx.rev_parse("refs/heads/feat/layer-2"), l2_pre)
+        l1_post = fx.rev_parse("refs/heads/feat/layer-1")
+        l2_post = fx.rev_parse("refs/heads/feat/layer-2")
+        self.assertNotEqual(l1_post, l1_pre)
+        self.assertNotEqual(l2_post, l2_pre)
+        self.assertEqual(fx.rev_parse("refs/heads/feat/layer-1^"), fx.rev_parse("origin/main"))
+        self.assertEqual(fx.rev_parse("refs/heads/feat/layer-2^"), l1_post)
+        self.assertEqual(fx.patch_id(l1_post), l1_pid)
+        self.assertEqual(fx.patch_id(l2_post), l2_pid)
 
         # Rollback restores exact pre-restack SHAs
         _, rb = fx.ctl(["restack", "rollback", "--stack", stack], now=t0, expected_rc=0)
