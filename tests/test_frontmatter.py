@@ -31,9 +31,11 @@ class AgentFrontmatterTest(unittest.TestCase):
     def test_orchestrate_step_is_the_only_agent_and_runs_on_opus(self):
         agents = sorted(path.name for path in (ROOT / "agents").iterdir() if path.is_dir())
         self.assertEqual(agents, ["orchestrate-step"])
-        meta, _ = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "orchestrate-step" / "agent.md")
+        meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "orchestrate-step" / "agent.md")
         self.assertEqual(meta.get("name"), "orchestrate-step")
+        self.assertTrue(meta.get("description"))
         self.assertEqual(meta.get("model"), "opus")
+        self.assertNotIn("git clean -fd", body)
 
 
 class OrchestrateCoreBudgetTest(unittest.TestCase):

@@ -50,7 +50,7 @@ Skills for delivering software with coding agents through explicit, human-gated 
 python3 setup.py install
 ```
 
-`install` clones this repository into `~/.local/share/agent-workflows`, checks out the newest release tag detached, and links from there, so what you run is pinned and does not move with a development checkout. Every merge to `main` that passes CI is tagged as the next patch release. To update, run:
+`install` clones this repository into `~/.local/share/agent-workflows`, checks out the newest release tag detached, and executes that tag's own `setup.py link` so installer updates take effect immediately and what you run is pinned rather than moving with a development checkout. Every merge to `main` that passes CI is tagged as the next patch release. To update, run:
 
 ```bash
 python3 ~/.local/share/agent-workflows/setup.py install
@@ -58,9 +58,9 @@ python3 ~/.local/share/agent-workflows/setup.py install
 
 Pass `--ref <tag>` to install a specific release instead, for example to roll back.
 
-If you installed with `link` from a development checkout, switch over once: run `python3 setup.py unlink` from that checkout, then `python3 setup.py install`. run `unlink` from the old checkout before pulling this change; if you already pulled, delete the agent-workflows symlinks in `~/.codex/skills` by hand (leave Codex's own `.system` entry). To link a checkout directly instead (for development), use `python3 setup.py link`.
+If you installed with `link` from a development checkout, `python3 setup.py unlink` works from any checkout (or from `~/.local/share/agent-workflows`) before switching to `python3 setup.py install`. To link a checkout directly instead (for development), use `python3 setup.py link`.
 
-For each host whose config directory already exists, `install` and `link` install every skill and the `orchestrate-step` agent that `orchestrate` dispatches to:
+For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, the `orchestrate-step` agent that `orchestrate` dispatches to:
 
 | Host | Skills | Agents |
 | :--- | :--- | :--- |
@@ -68,6 +68,8 @@ For each host whose config directory already exists, `install` and `link` instal
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/<name>/` (generated) |
 | Copilot | `~/.copilot/skills/` | `~/.copilot/agents/<name>.agent.md` (generated) |
 | Codex | `~/.agents/skills/` | `~/.codex/agents/<name>.toml` (generated) |
+| Cursor | `~/.cursor/skills/` | — |
+| Windsurf | `~/.windsurf/skills/` | — |
 
 `orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model.
 
@@ -75,10 +77,10 @@ Skills are symlinked, or copied where symlinks fail. Existing entries this repos
 
 ```bash
 python3 setup.py link --force   # `install` takes --force too
-python3 setup.py unlink        # removes only what this repository installed
+python3 setup.py unlink        # removes only what this repository installed (from any checkout)
 ```
 
-Cursor and Windsurf read project rules instead. Compile the skills into a project with:
+For project-local Cursor and Windsurf rules instead of (or alongside) global skills, compile the skills into a project with:
 
 ```bash
 python3 setup.py project --path /path/to/project   # writes .cursor/rules/<skill>.mdc and .windsurf/rules/<skill>.md
