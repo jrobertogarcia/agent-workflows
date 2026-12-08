@@ -96,3 +96,5 @@ python3 setup.py project --path /path/to/project --clean
 ```bash
 python3 -m unittest discover -s tests
 ```
+
+*   Behavioral eval harness (`pass^k` across fixture tasks): [evals/README.md](evals/README.md).

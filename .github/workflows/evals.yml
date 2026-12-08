@@ -1,0 +1,99 @@
+name: evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      adapter:
+        description: "Execution adapter"
+        type: choice
+        options:
+          - claude
+          - stub
+        default: claude
+      task:
+        description: "Task id(s) to run (comma-separated or all)"
+        type: string
+        default: all
+      k:
+        description: "Number of trials per task (pass^k)"
+        type: string
+        default: "3"
+      dry_run:
+        description: "Validate fixtures and print command plan without invoking the adapter"
+        type: boolean
+        default: false
+      model:
+        description: "Optional model identifier"
+        type: string
+        default: ""
+      timeout_seconds:
+        description: "Per-trial timeout in seconds"
+        type: string
+        default: "300"
+
+permissions:
+  contents: read
+
+jobs:
+  behavioral-evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Setup Node for Claude CLI
+        if: inputs.adapter == 'claude' && !inputs.dry_run
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Claude CLI
+        if: inputs.adapter == 'claude' && !inputs.dry_run
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Verify ANTHROPIC_API_KEY secret
+        if: inputs.adapter == 'claude' && !inputs.dry_run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "Error: ANTHROPIC_API_KEY secret is required when adapter=claude and dry_run=false" >&2
+            exit 1
+          fi
+
+      - name: Run behavioral eval harness
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EVAL_ADAPTER: ${{ inputs.adapter }}
+          EVAL_TASK: ${{ inputs.task }}
+          EVAL_K: ${{ inputs.k }}
+          EVAL_DRY_RUN: ${{ inputs.dry_run }}
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_TIMEOUT: ${{ inputs.timeout_seconds }}
+        run: |
+          args=(
+            -m evals.runner
+            --adapter "${EVAL_ADAPTER}"
+            --task "${EVAL_TASK}"
+            --k "${EVAL_K}"
+            --timeout "${EVAL_TIMEOUT}"
+            --output eval-results.json
+          )
+          if [ -n "${EVAL_MODEL}" ]; then
+            args+=(--model "${EVAL_MODEL}")
+          fi
+          if [ "${EVAL_DRY_RUN}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 "${args[@]}"
+
+      - name: Upload eval results artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: eval-results.json
+          if-no-files-found: ignore
