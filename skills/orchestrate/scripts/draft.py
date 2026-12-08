@@ -177,7 +177,13 @@ def _resolve_changed_file_count(
         return changed_files
     if worktree is None or not base_sha or not tip_sha:
         return None
-    res = git_runner(["diff", "--name-only", f"{base_sha}...{tip_sha}"], worktree)
+    base_rev = base_sha.strip()
+    tip_rev = tip_sha.strip()
+    if not base_rev or base_rev.startswith("-"):
+        raise ValueError(f"Invalid base revision: {base_sha!r}")
+    if not tip_rev or tip_rev.startswith("-"):
+        raise ValueError(f"Invalid tip revision: {tip_sha!r}")
+    res = git_runner(["diff", "--name-only", f"{base_rev}...{tip_rev}", "--"], worktree)
     if res.returncode != 0:
         err = res.stderr.strip() or res.stdout.strip() or "git diff --name-only failed"
         raise ControlPlaneError(f"Could not compute changed file count: {err}")

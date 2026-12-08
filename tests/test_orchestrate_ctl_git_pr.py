@@ -20,7 +20,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 from comments import fetch_comments, parse_paginated_json  # noqa: E402
 from draft import lint_pr_draft, parse_pr_draft  # noqa: E402
 from git_pr import create_branch, fresh_trunk, run_release  # noqa: E402
-from restack import compare_patch_ids, restack_layers, rollback_refs  # noqa: E402
+from restack import compare_patch_ids, compute_patch_ids, restack_layers, rollback_refs  # noqa: E402
 from state import new_stack, save_stack  # noqa: E402
 
 SHA_A = "a" * 40
@@ -251,6 +251,34 @@ class DraftLintTests(unittest.TestCase):
             self.assertEqual(res["status"], "FAIL")
             self.assertTrue(any("MISSING-1" in f for f in res["failures"]))
             self.assertTrue(any("pull/99" in f for f in res["failures"]))
+
+    def test_rejects_option_like_revisions(self) -> None:
+        called = False
+
+        def fail_if_called(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+            nonlocal called
+            called = True
+            return _completed(args, 0, "")
+
+        with self.assertRaises(ValueError):
+            lint_pr_draft(
+                self._valid_draft(),
+                approved_sha=SHA_A,
+                worktree=".",
+                base_sha="--output=evil",
+                tip_sha=SHA_A,
+                git_runner=fail_if_called,
+            )
+        with self.assertRaises(ValueError):
+            lint_pr_draft(
+                self._valid_draft(),
+                approved_sha=SHA_A,
+                worktree=".",
+                base_sha=SHA_A,
+                tip_sha="-n",
+                git_runner=fail_if_called,
+            )
+        self.assertFalse(called)
 
 
 class BranchPlumbingTests(unittest.TestCase):
@@ -884,6 +912,19 @@ class RestackTests(unittest.TestCase):
             self.assertEqual(cmp_empty["status"], "OK")
             self.assertEqual(cmp_empty["local_patch_ids"], [])
 
+    def test_compute_patch_ids_rejects_empty_or_option_like_range(self) -> None:
+        called = False
+
+        def fail_if_called(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+            nonlocal called
+            called = True
+            return _completed(args, 0, "")
+
+        for bad_range in ("", "   ", "--output=evil", " -n"):
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {bad_range!r}"):
+                compute_patch_ids(".", bad_range, git_runner=fail_if_called)
+        self.assertFalse(called)
+
     def test_squash_merge_restack_with_stale_trunk_worktree_and_external_rollback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
@@ -1054,9 +1095,10 @@ class RestackTests(unittest.TestCase):
 
 
 class GitPrCLISubprocessTests(unittest.TestCase):
-    def _run_ctl(self, *args: str) -> tuple[int, dict[str, Any]]:
+    def _run_ctl(self, *args: str, cwd: Path | None = None) -> tuple[int, dict[str, Any]]:
         res = subprocess.run(
             [sys.executable, str(CTL_PATH), *args],
+            cwd=str(cwd) if cwd is not None else None,
             capture_output=True,
             text=True,
             check=False,
@@ -1165,6 +1207,39 @@ class GitPrCLISubprocessTests(unittest.TestCase):
             )
             self.assertEqual(rc, 3)
             self.assertEqual(halt_res["status"], "HALT")
+
+    def test_draft_lint_uses_cwd_worktree_for_base_sha_bullet_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _, work = _init_repo_with_origin(tmp)
+            base = _git(work, "rev-parse", "HEAD")
+            _git(work, "switch", "-c", "feat/many-cli-files")
+            for i in range(12):
+                (work / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
+            _git(work, "add", ".")
+            _git(work, "commit", "-m", "add 12 files")
+            tip = _git(work, "rev-parse", "HEAD")
+
+            bullets = "\n".join(f"- bullet {i}" for i in range(1, 8))
+            draft_file = tmp / "pr-draft.md"
+            draft_file.write_text(
+                f"Branch tip: {tip}\nMissing links: none\nTitle: feat: many files\n\n"
+                f"## Why\nReason.\n\n## What\n{bullets}\n",
+                encoding="utf-8",
+            )
+            rc, payload = self._run_ctl(
+                "draft",
+                "lint",
+                "--draft-file",
+                str(draft_file),
+                "--base-sha",
+                base,
+                "--approved-sha",
+                tip,
+                cwd=work,
+            )
+            self.assertEqual(rc, 0, payload)
+            self.assertEqual(payload["status"], "PASS", payload)
 
 
 if __name__ == "__main__":

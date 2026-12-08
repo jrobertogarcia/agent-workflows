@@ -35,8 +35,11 @@ def compute_patch_ids(
     git_runner: GitRunner | None = None,
 ) -> list[str]:
     """Return ordered stable patch-id hex digests for commits in rev_range."""
+    rev_range = rev_range.strip()
+    if not rev_range or rev_range.startswith("-"):
+        raise ValueError(f"Invalid revision range: {rev_range!r}")
     git = git_runner or default_git_runner
-    log_res = git(["log", "--reverse", "-p", "--format=%H", rev_range], worktree)
+    log_res = git(["log", "--reverse", "-p", "--format=%H", rev_range, "--"], worktree)
     if log_res.returncode != 0:
         raise ControlPlaneError(
             f"git log for patch-id failed ({rev_range}): {_proc_error(log_res, 'git log failed')}"

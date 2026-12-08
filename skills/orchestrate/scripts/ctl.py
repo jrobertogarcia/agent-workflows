@@ -364,7 +364,7 @@ def _cmd_draft(args: argparse.Namespace) -> int:
             handover_path=args.handover_path,
             parent_pr_url=args.parent_pr_url,
             changed_files=args.changed_files,
-            worktree=args.worktree,
+            worktree=_worktree_from_args(args),
             base_sha=args.base_sha,
             tip_sha=args.tip_sha,
         )
