@@ -31,9 +31,9 @@ Requires `gate_2_release_approved` true, `HEAD == approved_sha` (else enter `IMP
 1. **Restack** (if open layers sit above this branch): per `<comments>`, capturing lease SHAs and upper PR numbers.
 2. **Deterministic release**: run directly (no `release` subagent):
    ```bash
-   python3 <ctl> release run --branch <branch> --target <target> --approved-sha <approved_sha> --draft-file S/<branch>/pr-draft.md --stack <name> [--unattended|--attended] [--target-is-layer] [--leases-json '<json>'] [--upper-prs-json '<json>'] [--unmerged-pr <n>...] [--parent-pr <n>]
+   python3 <ctl> release run --branch <branch> --target <target> --approved-sha <approved_sha> --draft-file S/<branch>/pr-draft.md --stack <name> [--unattended|--attended] [--target-is-layer] [--leases-json '<json>'] [--upper-prs-json '<json>'] [--unmerged-pr <n>...] [--parent-pr <n>] [--skip-text-check]
    ```
-   `<ctl> release run` enforces `--draft` **before** calling `gh pr create` whenever unattended, checks `git cherry` against `origin/<branch>`, performs single-branch or atomic multi-layer push, opens or edits the PR (skipping text comparison when `roadblocks.md` logs a `PUSHED` at `approved_sha` with no later `reopen:`), runs `gh stack link` when stacked, and verifies live `OPEN` state, `baseRefName`, `headRefOid`, `isDraft` (when unattended), and stack membership.
+   `<ctl> release run` enforces `--draft` **before** calling `gh pr create` whenever unattended, checks `git cherry` against `origin/<branch>`, performs single-branch or atomic multi-layer push, opens or edits the PR (pass `--skip-text-check` when `roadblocks.md` logs a `PUSHED` at `approved_sha` with no later `reopen:`), runs `gh stack link` when stacked, and verifies live `OPEN` state, `baseRefName`, `headRefOid`, `isDraft` (when unattended), and stack membership.
 3. **Handle response**:
    - `OK` or `ALREADY_MERGED`: transition `state.json` to `RELEASED`, update the layer's `pr` and `RELEASED` status in `stack.json`, and advance `active_layer_index` to the next `PENDING` layer if any (if advanced, re-run Reconcile and continue at Branch creation).
    - `PUSHED`: log `PUSHED` with `approved_sha` to `roadblocks.md`, report the approved title and body for the human to open the PR against `<target>`, and stop (flag stays true; next invocation resumes here).

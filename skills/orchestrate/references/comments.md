@@ -61,9 +61,9 @@ Run in Release before `<ctl> release run` when open layers sit above `<branch>`.
 
 1. Run:
    ```bash
-   python3 <ctl> restack run --trunk <trunk> --layer <branch> --layer <upper1> [--layer <upper2>...] --base-layer <branch> --approved-sha <approved_sha> --stack <name>
+   python3 <ctl> restack run --trunk <trunk> --layer <upper1> [--layer <upper2>...] --base-layer <branch> --approved-sha <approved_sha> --stack <name>
    ```
-   `<ctl> restack run` snapshots pre-rebase refs, ensures `gh-stack` tracking, runs `gh stack rebase --upstack`, verifies `HEAD == approved_sha`, and checks ordered `git patch-id` parity for every moved upper layer. On `HALT`, run `python3 <ctl> restack rollback --stack <name>` if refs moved and halt with Manual finish (or moved-`HEAD` halt if `<branch>` moved).
+   `<ctl> restack run` snapshots pre-rebase refs, runs bottom-up `git rebase --onto` on each listed upper layer, verifies `HEAD == approved_sha`, and checks ordered `git patch-id` parity for every moved upper layer. On `HALT`, run `python3 <ctl> restack rollback --stack <name>` if refs moved and halt with Manual finish (or moved-`HEAD` halt if `<branch>` moved).
 2. For each moved upper layer `<b>`, dispatch `upper-check` (`validate-commit`, Tokens: `PASS`, `FAIL-IN-SCOPE`, `FAIL-UNRELATED`)—concurrently across multiple moved upper layers when the host supports parallel subagents—each in its own `git worktree add --detach "$(mktemp -d)" <b>` (fix/commit nothing; remove with `git worktree remove --force`; `FAIL-UNRELATED` only if reproduced at `origin/<b>`, listing unverified checks under `Not run:` and `FAIL-UNRELATED` under `## Out of scope`).
 3. If any `upper-check` returns `FAIL-IN-SCOPE`, `STOPPED`, second transient, or (when unattended) `FAIL-UNRELATED` with any unverified `Not run:` check, run `python3 <ctl> restack rollback --stack <name>` and halt with Manual finish.
 4. Collect `origin/<b>` lease SHAs (`--leases-json`) and upper PR numbers (`--upper-prs-json`) and pass them to `python3 <ctl> release run` for **Atomic Push** (including atomic `--force-with-lease` push and upper-layer `headRefOid` verification).
