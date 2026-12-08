@@ -1,67 +1,71 @@
 # Orchestrate: Boot
 
-Read this on every invocation and every touchpoint reply, after the Guard in `SKILL.md`. It extends the orchestrate `SKILL.md`, the core, whose terms, paths, Halt, and BLOCKED rules apply here.
+Read on every invocation and touchpoint reply after Guard in `SKILL.md`. Extends `SKILL.md`.
 
 ## Boot
 
-1. **Locate**: a stack, or a provisional folder (`S/stacks/.start.*`, absolute or relative to `S/stacks/`, resolved and validated as for `abandon <provisional path>`), that the message begins with (if a leading stack differs from the stack of the current branch's layer and that layer is not `RELEASED`, ask which is meant); else the `S/stacks/*/stack.json` whose `layers[].branch` is the current branch (unless, asked because the message reads as a new requirement, the human says it is a new run); else the stack the human names; else a provisional folder the human names; either provisional case resumes Start per `<start>`; else start a new run if the human gave a requirement, else ask for the requirement or a stack name. Write `git_common_dir` into a located stack that lacks it; if it holds another value, halt: "<name> belongs to the repository at <value>; if this one moved from there, set `git_common_dir` in its `stack.json` to <common>." A `narrow`, `register`, `reopen`, `close-out`, `address`, or `abandon` reply is never a requirement; with no stack located, ask for the stack name, except that `address` is handled per `<comments>` and `abandon <provisional path>` per below. Text after a named stack or provisional path is the reply to its touchpoint, never a requirement. Handle `abandon` (including `abandon <provisional path>`) and `address` right after Locate; `reopen` and `close-out` (per `<close-out>`) right after Reconcile, and `adopt` in place of the drift check 3(b) halt or in `BLOCKED`; otherwise report that there is nothing to adopt. **Restore**: in a fresh thread or after a context summary, read the located stack's `decisions.md` in full before acting; it is the run's record of decisions.
-2. **Reconcile**, for the active layer (`active_layer_index`): if `state.json` is `RELEASED` and the layer is not, copy `pr` and `RELEASED` into the layer and move `active_layer_index` to the next `PENDING` layer, if any. If the layer is `PENDING` and `state.json` exists, set it `ACTIVE`. Read each `RELEASED` layer's state live with `gh pr view <pr> --json state`. `MERGED` keeps its `S/<branch>/` for close-out. `CLOSED` with a layer above it that is not `MERGED` or `CLOSED` follows Closed layer in `<stacked>`; otherwise its folder is kept too. In `LAYERS`, once every layer is `RELEASED` and reads `MERGED` or `CLOSED`, write `stack.json` `phase` = `CLOSE_OUT` and continue per `<close-out>`. Otherwise, with more than one layer, run Merged target in `<stacked>`.
-3. **Drift checks**, for an `ACTIVE` layer, in order:
-   0. **Clean tree (halt)**: `git status --porcelain --untracked-files=all` is empty and the git dir holds no `rebase-merge`, `rebase-apply`, `MERGE_HEAD`, or `CHERRY_PICK_HEAD`; a dirty tree is the human's to resolve: never commit, restore, or clean it yourself.
-   1. **Branch (halt)**: `git branch --show-current` equals `git_anchor.branch`; report a detached `HEAD` as such.
-   2. **Tip**: if `HEAD` equals `branch_tip_sha`, go to drift check 4.
-   3. **Moved tip**:
-      - (a) **Interrupted step**: the phase is `IMPLEMENTING` and `git merge-base --is-ancestor <branch_tip_sha> HEAD` succeeds, so a step committed before it was cut off. Write `branch_tip_sha` = `HEAD`.
-      - (b) **Otherwise halt**, for the human to check and reply `adopt`: report the old and new tips and `git log --oneline --left-right --cherry-mark <branch_tip_sha>...HEAD` (`=` marks commits whose patch matches), or that the old tip's object is missing; never a diff body.
-   4. **Base check**, against the local `<target>` with no fetch: unless Review-Round Rebase Skip per `<comments>` skips it, if `git merge-base --is-ancestor <target> <base_sha>` succeeds, the branch is in sync; go to drift check 5. Otherwise, if `<target>` is a layer, run Upstack rebase in `<stacked>`. Otherwise halt if `git rev-list origin/<trunk>..<trunk>` is not empty (unpushed trunk commits); if `git merge-base --is-ancestor <base_sha> <trunk>` succeeds, run `git rebase <trunk>`; otherwise upstream was rewritten, so run `git rebase --onto <trunk> <base_sha>`. On a conflict, abort the rebase (`gh stack rebase --abort` or `git rebase --abort`) and set `BLOCKED` naming the files and the rebase command that conflicted, for the human to run by hand (`gh stack rebase --upstack <branch> --no-trunk` for a layer, else `git rebase <trunk>` or `git rebase --onto <trunk> <base_sha>`), with "do not push this branch, then reply `adopt`". Only `adopt` exits: `retry`, `fix`, and `re-plan` re-run this check and conflict again. After a rebase, write `base_sha` = `git rev-parse <target>`, `branch_tip_sha` = `git rev-parse <branch>`, and, when `pass` is `short`, `pass` = `fix`, so an unfinished fix is still completed. Then from `AUDITING` or `WAITING_RELEASE_APPROVAL` enter `IMPLEMENTING` at `A2`; in `IMPLEMENTING`, go on to drift check 5. From another phase with `gate_1_plan_approved` true, dispatch `A2` alone and log a failure for the next touchpoint; with it false, do nothing more.
-   5. **Resume**: in `IMPLEMENTING`, an earlier run was cut off mid-phase, so restart the pass where `pass` says, not counted: `A1`, `A1-fix`, `A1f` (per the Short Path in `<review-fix>`), or `A2`. The `A1` steps skip work already committed. Then continue Stage A after it.
+1. **Locate**: run `python3 <ctl> boot locate --message "<msg>" --branch "<current branch>"` (pass `--stack <name>` or `--provisional <path>` when explicitly named).
+   - `LOCATED`: stack found (`git_common_dir` verified/backfilled).
+     - `status`: run `python3 <ctl> status --stack <name>` (read-only: no lock, no writes) and stop.
+     - Lock: `python3 <ctl> lock acquire --stack <name>` (halt on `LOCKED`; `--force` only on explicit human request). Release via `python3 <ctl> lock release --stack <name>` before stopping/exiting.
+     - `attend`: run `python3 <ctl> attend --stack <name>`, log Decisions (`Ruling: downgraded to attended`), and continue/report.
+     - Handle `abandon` and `address` right after Locate.
+   - `PROVISIONAL`: handle `attend` (`python3 <ctl> attend --provisional <path>`) or `abandon <provisional path>`; else resume Start (`<start>`).
+   - `AMBIGUOUS`: ask which stack (or new run) is meant.
+   - `NOT_FOUND`: `status` runs `python3 <ctl> status` and stops; `address <PR>` goes to `<comments>`; `abandon <provisional path>` per below. Verbs (`narrow`, `register`, `reopen`, `close-out`, `attend`, `abandon`) are never requirements—ask for stack name. Else start a new run if a requirement was given, or ask.
+   - `HALT`: report and stop.
+   - **Restore**: in a fresh thread or after compaction, read `decisions.md` in full before acting.
+2. **Reconcile**: for a located stack, fetch live PR states for `RELEASED` layers (`gh pr view <pr> --json state`) and run `python3 <ctl> boot reconcile --stack <name> --pr-states-json '<json>'`.
+   - Handle `HALT` (e.g. closed layer per `<stacked>`) by reporting and stopping.
+   - If reconcile transitioned `stack.json` to `CLOSE_OUT`, continue per `<close-out>`.
+   - With more than one layer, run Merged target in `<stacked>`.
+   - Handle `reopen` and `close-out` right after Reconcile.
+3. **Drift checks** (for an `ACTIVE` layer with `state.json`): run `python3 <ctl> boot drift --stack <name>` (add `--skip-base-check` when Review-Round Rebase Skip in `<comments>` applies).
+   - `HALT`: report the failing check (check 0 dirty tree/in-progress git op, check 1 wrong/detached branch, check 3(b) moved tip with commit summary for `adopt`, or check 4 unpushed trunk commits). On `adopt` after check 3(b), run Adopt below instead of halting.
+   - `OK`: checks 0–4 passed (including interrupted-step check 3(a) tip update). If `phase` is `IMPLEMENTING`, **Resume** at `pass` (`A1`, `A1-fix`, `A1f` per `<review-fix>`, or `A2`), not counted; `A1` steps skip committed work.
+   - `NEEDS_REBASE`: `<target>` advanced past `base_sha`. If `<target>` is a layer, run Upstack rebase in `<stacked>`. Otherwise rebase onto `<trunk>` (`git rebase <trunk>` if `base_sha` is an ancestor of `<trunk>`, else `git rebase --onto <trunk> <base_sha>`). On conflict, abort (`gh stack rebase --abort` or `git rebase --abort`) and set `BLOCKED` naming the conflicting files and manual rebase command with "do not push this branch, then reply `adopt`" (only `adopt` exits). After a clean rebase, update via `python3 <ctl> state transition`: `--base-sha <rev-parse target> --tip-sha <rev-parse branch>` (if `pass` was `short`, set `--pass fix`); from `AUDITING` or `WAITING_RELEASE_APPROVAL`, enter `IMPLEMENTING` (`--pass validate`); in `IMPLEMENTING`, continue to Resume; from another phase with `gate_1_plan_approved` true, dispatch `A2` alone.
 
-**Adopt** (human reply after a drift check 3(b) halt or in `BLOCKED`; any other halt is cleared by fixing the cause and re-invoking): write `base_sha` = `git merge-base <target> HEAD`, or, when `<target>` is `<trunk>` and `git merge-base origin/<trunk> HEAD` descends from it, that instead, `branch_tip_sha` = `HEAD`, `approved_sha` = null, append to `roadblocks.md`; from `AUDITING`, `WAITING_RELEASE_APPROVAL`, or `BLOCKED` enter `IMPLEMENTING` at `A2`, unless `<comments>` runs Triage or Adopt. Adopting from `BLOCKED` is the human's exit: it also resets `count` to 0.
+**Adopt** (reply after drift check 3(b) halt or in `BLOCKED`): compute `<base>` = `git merge-base <target> HEAD` (or `git merge-base origin/<trunk> HEAD` if `<target>` is `<trunk>` and it descends from `<base>`), append to `roadblocks.md`, and transition via `python3 <ctl> state transition --branch <branch> --to IMPLEMENTING --pass validate --base-sha <base> --tip-sha <HEAD> --clear-approved-sha` (adding `--reset-retries` when exiting `BLOCKED`; unless `<comments>` runs Triage or Adopt).
 
-**`abandon <provisional path>`**: resolve a relative path against `S/stacks/`. The resolved path must be a direct child of `S/stacks/` whose name starts `.start.` and which holds no `stack.json`; otherwise halt. List its paths, then run:
-```bash
-rm -rf -- "<that path>"
-```
+**`abandon <provisional path>`**: resolve relative to `S/stacks/`; must be a direct child starting `.start.` without `stack.json`, else halt. List its paths and `rm -rf -- "<path>"`.
 
 ## Resume Line
 
-- End the first stop in a thread that waits for a human reply with ``To continue in a new thread: in `<worktree>`, invoke orchestrate with `<your reply>` ``, leaving `<your reply>` as a placeholder, and after that only a stop whose line would differ from the last one printed in this thread, or the first stop after a context summary. Before the layer has `state.json`, and in `CLOSE_OUT` or `WAITING_CLOSE_OUT_APPROVAL`, put the stack name before it; during Start, before `stack.json` exists, the provisional path.
-- Print none for a halt or report cleared by acting and re-invoking, the Guard's and Locate's own questions, Start's trunk question, a read-only report, or an auto-answered gate. A new thread restores from the state files per Restore.
+- End the first stop waiting for a human reply in a thread with ``To continue in a new thread: in `<worktree>`, invoke orchestrate with `<your reply>` `` (prefix with `<name> ` before `state.json` exists or in `CLOSE_OUT`/`WAITING_CLOSE_OUT_APPROVAL`, or `<provisional path> ` during Start), and repeat only if the line changes or after a context summary.
+- Omit for halts cleared by re-invoking, Guard/Locate/trunk questions, read-only `status`/`RELEASED` reports, and auto-answered gates.
 
 ## Gate Buttons
 
-- **Use**: when the session lists a structured question tool (by name or loaded on request), present each stop below with it, after the stop's content and resume line, if any, are printed in chat. The call carries only the question and the verbs, in this order, most common first; a verb the tool has no room for stays typed, and a stop with fewer verbs than the tool's minimum options stays typed. With no such tool, or with an auto-answered gate, present the typed verbs. Typed verbs always work, and the chat text lists every verb.
-  - Unattended near miss: `yes`, `no`.
-  - Split approval: `approve`, `narrow`.
-  - Gate 1: `approve`, with the question text "approve, or reply in chat with feedback"; plan feedback never goes through the tool's free-text field, which truncates.
-  - Gate 2: `approve`, `fix`, `redraft`.
-  - BLOCKED: `fix`, `retry`, `re-plan`, `adopt`.
-  - Stack `blocked`: `fix`, `retry`.
-- **Payload turn**: after a button for `fix`, `redraft`, `narrow`, or `re-plan`, ask once in chat for its text and handle the two as the typed reply (`fix 3, 5`, `fix small: …`, `redraft <text>`; `re-plan` accepts "none"). The next message is a new choice instead only when it is exactly a verb of that stop, or `fix` with numbers or a `small:` or `large:` tag.
-- Every other reply stays typed: story review answers, `register`, `reopen`, `address`, `abandon`, `close-out`, `approve C<n>`, and `narrow` and `adopt` at halts.
+- When the session has a structured question tool, offer each stop's verbs after printing chat content and resume line (typed verbs always work):
+  - Unattended near miss: `yes`, `no`
+  - Split approval: `approve`, `narrow`
+  - Gate 1: `approve` ("approve, or reply in chat with feedback"; never take plan feedback via tool free-text)
+  - Gate 2: `approve`, `fix`, `redraft`
+  - BLOCKED: `fix`, `retry`, `re-plan`, `adopt`
+  - Stack `blocked`: `fix`, `retry`
+- After a button for `fix`, `redraft`, `narrow`, or `re-plan`, ask once in chat for its text (`re-plan` accepts "none") and treat both turns as one reply. All other verbs stay typed.
 
 ## Unattended
 
-- **Flag**: `stack.json` `unattended` is `true` or absent (absent in older files and every attended run). Read it with the stack; before `stack.json` exists, a provisional run is unattended when its `decisions.md` has a `Start` entry whose `Ruling:` begins `unattended opt-in`. It is set only at Start, by the starting message or the `yes` to the near-miss question per `<start>`, and never by a later message; it stays set after a human reply at a stop.
-- **Report line**: the first message printed after the opt-in is read (the opt-in confirmation), each stop or halt, and the final report lead with "Unattended run: branches are pushed and draft pull requests opened with no approval.", once each; never progress lines or dispatch prompts.
-- **Auto-answer**: at each touchpoint below, instead of stopping, append the Decisions entry with `Reply: (auto: unattended)` and `Ruling:` the recommendation taken, then act as if the human had replied it; print nothing for it. The next stop, halt or final report lists each auto-answer since the last report, one line each: touchpoint and ruling. After a context summary, take them from the `(auto: unattended)` entries in `decisions.md` after the last entry with any other `Reply:`. Touchpoints: Start (unanswered Needs you items proceed on their recommended options and the default stack name stands), Split approval (`approve`, after the checks in `<stacked>` pass), Gate 1 (`approve`, per `<resolve>`), Gate 2 (`approve`, per `<release>`, after its Draft check passes).
-- **Stops**: take no auto-answer, report as attended, and end with the Resume Line where the attended flow would, when any of: `BLOCKED` (after the retry budget, as the attended flow counts it) or Stack `blocked`; a halt (drift, rebase conflict, tip moved, closed layer, failed Release or link); a `large` tier or `re-plan` recommendation; a Needs you item whose report names no recommended option; Gate 2 with an unresolved Critical or Important finding or an `Item` action `discuss` (per `<release>`); the draft check failing twice (per `<release>`); any other question this skill would put to the human (name taken, a failed split check, trunk unresolved).
-- **Scope**: auto-answers apply to fresh runs. `address`, `reopen`, and `close-out` run attended even when the flag is set: every gate on those paths waits for the human.
+- **Flag**: `stack.json` `unattended: true` (or before `stack.json`, a `Start` Decisions entry whose `Ruling:` begins `unattended opt-in`). Set only at Start via `<ctl> near-miss` opt-in or near-miss `yes`; cleared only by human `attend` (`python3 <ctl> attend --stack <name>` or `--provisional <path>`).
+- **Report line**: lead the opt-in confirmation, each stop/halt, and the final report with: "Unattended run: branches are pushed and draft pull requests opened with no approval."
+- **Budgets**: persisted in `stack.json` (`max_dispatches_per_layer: 12`, `max_dispatches_per_run: 30`, `max_wall_clock_minutes: 90`). Check before every dispatch (`python3 <ctl> budget check --stack <name> [--branch <branch>]`), increment on launch (`python3 <ctl> budget increment --stack <name> [--branch <branch>]`), halt as `BLOCKED`/Stack `blocked` on `BUDGET_EXCEEDED`, and reset via `python3 <ctl> budget reset --stack <name>` on human exit from budget `BLOCKED`.
+- **Auto-answer**: at Start (default name + recommended Needs you), Split approval (`approve` after `<stacked>` checks), Gate 1 (`approve` per `<resolve>`), and Gate 2 (`approve` after `<ctl> draft lint` passes), log Decisions (`Reply: (auto: unattended)`) and continue silently; summarize auto-answers at the next stop, halt, or final report.
+- **Stops** (never auto-answer; report attended with Resume Line):
+  - `BUDGET_EXCEEDED`, `LOCKED`, `BLOCKED`, Stack `blocked`, or any halt (drift, rebase conflict, moved tip, closed layer, failed Release/link);
+  - `resolve` returning `STOPPED` or second transient (vacuous resolve failure—never auto-approve Start or Gate 1);
+  - `A2` or `upper-check` `FAIL-UNRELATED` with any unverified `Not run:` check;
+  - `large` tier, `re-plan`, Needs you item without a recommended option, Gate 2 unresolved Critical/Important or `discuss`, `<ctl> draft lint` failing twice, or any human question (taken name, failed split check, unresolved trunk).
+- **Scope**: fresh runs only. `address`, `reopen`, and `close-out` always run attended.
 
 ## Decisions
 
-On every touchpoint reply or auto-answer to a located stack, or to a provisional run during Start, after Locate and before acting on the reply, append one entry to the stack's `decisions.md` (`<provisional>/decisions.md` during Start):
+On every touchpoint reply or auto-answer (after Locate, before acting), append via silent heredoc to `S/stacks/<name>/decisions.md` (or `<provisional>/decisions.md` during Start):
 ```
 ## <UTC time> <touchpoint> <branch or ->
-Reply: <the reply, verbatim>
+Reply: <verbatim reply, or (auto: unattended)>
 Ruling: <what you apply>
 Reason: <one line>
 Cost if wrong: <one line>
 ```
-- `<touchpoint>` is the phase being answered (`stack.json` `blocked` or `phase`, `state.json` `lifecycle.phase`), `Start` for the story touchpoint, or the reply word for `address`, `register`, `close-out`, and `abandon`.
-- `Reply:` may run over several lines; it ends at the entry's `Ruling:` line.
-- Append by a heredoc concatenation that prints nothing.
-- The entry is the only record of split-approval `approve` and discussion, `redraft` feedback, and every follow-up ruling.
-- `Reply: (auto: unattended)` marks an entry the run wrote itself per Unattended.
-- A halt cleared by re-invoking is not a reply and writes none.
-- A button choice and its payload turn are one reply: `Reply:` holds the combined typed form, A click alone is not a reply and writes no entry.
+`<touchpoint>` is the phase (`stack.json` `blocked`/`phase`, `state.json` `lifecycle.phase`), `Start`, or the verb (`address`, `register`, `close-out`, `attend`, `abandon`). Halts cleared by re-invoking and bare button clicks write no entry.

@@ -1,0 +1,34 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c 'import json, re, sys; cmd = json.load(sys.stdin).get(\"tool_input\", {}).get(\"command\", \"\"); sys.exit(2 if re.search(r\"\\bgh\\s+pr\\s+create\\b\", cmd) and \"ctl.py\" not in cmd else 0)'"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c 'import json, re, sys; path = json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"); sys.exit(2 if re.search(r\"/\\.agent-workflows/.*(stack|state)\\.json$\", path) else 0)'"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/skills/orchestrate/scripts/ctl.py status"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,79 +1,42 @@
 # Orchestrate: Close-out
 
-Read this on `CLOSE_OUT`, `WAITING_CLOSE_OUT_APPROVAL`, and a `close-out` reply. It extends the orchestrate `SKILL.md`, the core, whose terms, paths, Halt, and BLOCKED rules apply here; each section names where the skill points to it.
+Read on `CLOSE_OUT`, `WAITING_CLOSE_OUT_APPROVAL`, and `close-out`. Extends `SKILL.md`.
 
 ## Trigger
 
-- Entered from Reconcile in `<boot>`.
-- A `close-out` reply is handled right after Reconcile:
-  - in `CLOSE_OUT`, it continues that phase; in `WAITING_CLOSE_OUT_APPROVAL`, it re-presents the gate;
-  - otherwise halt, listing each layer that is `PENDING` or `ACTIVE` and each pull request that reads `OPEN` (with its URL from `gh pr view <pr> --json url`), with "merge or close them, or reply `abandon`". There is no partial close-out.
-- In both phases, BLOCKED writes `stack.json` `blocked` and appends to the stack's `roadblocks.md`, as before `state.json` exists; Stack `blocked` (`fix`, `retry`, `abandon`) then applies unchanged.
+- Entered from Reconcile (`<boot>`) once every layer is `RELEASED` and reads `MERGED` or `CLOSED`.
+- A `close-out` reply after Reconcile continues `CLOSE_OUT` or re-presents `WAITING_CLOSE_OUT_APPROVAL`; otherwise halts listing `PENDING`/`ACTIVE` layers and `OPEN` PR URLs ("merge or close them, or reply `abandon`").
+- In both phases, BLOCKED sets `stack.json` `blocked` via `<ctl> stack update` and appends to stack `roadblocks.md` (Stack `blocked` rules apply).
 
 ## Close-out steps
 
-These rules apply to `inventory`, `tickets`, and `resolve` with purpose `close-out`:
-- Omit the branch clause from the template.
-- Reports go to `S/stacks/<name>/reports/`.
-- In place of the After every step check in `<dispatch>`: `git branch --show-current` and `git rev-parse HEAD` equal their values before the dispatch, and the tree is clean.
+For `inventory`, `tickets`, and `resolve` (`close-out`): omit the branch clause from the template, report to `S/stacks/<name>/reports/`, and verify after each step that branch and `HEAD` are unchanged and the tree is clean.
 
 ## `CLOSE_OUT`
 
-1. Dispatch `inventory`. Before any re-dispatch (on feedback, or in step 5), when `reports/inventory.md` exists, `mv -f` it to `reports/inventory-previous.md` and pass it.
-2. A missing or non-numeric `Open items:` line, or `Inventory changes:` line from the close-out `resolve`, is transient.
-3. At 0 items, report "nothing to close out" and run Cleanup.
-4. Otherwise dispatch `resolve` on the items as kind `question`. Inputs: the `inventory` report, `requirements.md`, `context.md` if any, and the stack's `resolve.md`. Add the instruction: "Each item is a proposed follow-up: verify its premise against the sources, and say whether the proposed action is the smallest that settles it, or what is. Keep the inventory's numbering, so Item <n> is C<n>. Second-to-last line: `Inventory changes: <n>`, the number of items whose premise fails or whose action should change."
-5. If `Inventory changes:` is above 0, re-dispatch `inventory` once with `reports/inventory-previous.md` and `reports/resolve-close-out.md` as inputs, adding: "Adopt each change and rewrite your report. Keep every `C<n>` number from `inventory-previous.md`. An item whose premise fails becomes `leave` with the reason. Number any new item after the last." The once-per-entry count is held in this thread, as in PLANNING in `<resolve>`.
-6. A `resolve` that returns `STOPPED` or hits a second transient follows Resolve Step in `<resolve>`: log it, and mark every item "premise unverified" at the gate.
-7. Then write `WAITING_CLOSE_OUT_APPROVAL`.
+1. Reset loop counter on entering `CLOSE_OUT`: `python3 <ctl> loop reset --counter close_out_reinventory --stack <name>`.
+2. Dispatch `inventory` (before any re-dispatch, if `reports/inventory.md` exists, `mv -f` to `reports/inventory-previous.md` and pass it). Missing/non-numeric `Open items:` or `Inventory changes:` is transient.
+3. At 0 items, report "nothing to close out" and run **Cleanup**.
+4. Otherwise dispatch `resolve` (kind `question`; inputs: `inventory` report, `requirements.md`, `context.md` if any, stack `resolve.md`): verify each item's premise and smallest action, keeping `C<n>` numbering; second-to-last line `Inventory changes: <n>`.
+5. If `Inventory changes:` > 0, run `python3 <ctl> loop increment --counter close_out_reinventory --stack <name>`. Only if `status` is `OK`, re-dispatch `inventory` once with `inventory-previous.md` and `resolve-close-out.md` (keeping `C<n>` numbers; failed premises become `leave`; new items numbered after last).
+6. If `resolve` returns `STOPPED` or second transient, log per `<resolve>` and mark all items "premise unverified".
+7. Transition `stack.json` to `WAITING_CLOSE_OUT_APPROVAL`.
 
-**`inventory`** (defined here, as `replies` is in `<comments>`). Skill reference: "`close-out` referenced per Paths, steps 3 (Inventory) and 4 (Classify) only; do not run its other steps". Agent: `orchestrate-step`. Tokens: `READY`.
-- Inputs: `stack.json`; each layer's `S/<branch>/` path with its PR number; the stack's `requirements.md`, `context.md`, `resolve.md`, `decisions.md` (as context), and `roadblocks.md`; on a re-dispatch, also `inventory-previous.md` and/or `resolve-close-out.md`.
-- Instructions:
-  - "The skill's read of local state maps to the layer paths and stack files given as Inputs. Besides the skill's sources, inventory the follow-ups this change created, from:
-    - each layer's handover `Follow-ups` (for a handover without one, its deviation and `Not run:` (or "not yet verified") lines);
-    - each `roadblocks.md`'s `PUSHED`, fix, and pending lines;
-    - `review.md` `Item <n>: defer` lines;
-    - deferred and Settled RECOMMEND items in both `resolve.md` files;
-    - the `## Out of scope` lines in the report files under each layer's `S/<branch>/reports/` and the stack's `reports/`, `prev/` included, each one `leave` unless it names a defect worth a ticket.
-  - Mark a `CLOSED` layer's items "not shipped". Add one `branch` item per `MERGED` layer whose local branch exists, and none for a `CLOSED` layer.
-  - Give each item the smallest action. A `ticket-new` goes in the linked ticket's project, or in the PRs' repository when no ticket is linked.
-  - Report shape:
-    - `## Links`: every link from the layers' handover `Links` plus each layer's PR URL, then `Missing links: <kinds of ticket, PRs, spec, epic, or none>`.
-    - One `## C<n>` section per item: line 1 `C<n>: <kind> — <source> — <action>`; then `Destination: <ticket URL, project or repository, channel, or file>`; `Read: <ticket updatedAt, or ->`; `Links:` and `Missing links:` lines; and a `Text:` block holding the exact ticket, draft, or repo-edit text.
-    - Second-to-last line: `Open items: <n>`."
+**`inventory`** (skill: `close-out` steps 3–4 only; agent `orchestrate-step`; Token: `READY`):
+- Inputs: `stack.json`, each layer's `S/<branch>/` + PR number, stack `requirements.md`, `context.md`, `resolve.md`, `decisions.md`, `roadblocks.md` (plus `inventory-previous.md`/`resolve-close-out.md` on re-dispatch).
+- Inventory follow-ups from handover `Follow-ups` (or deviations/`Not run:`), `roadblocks.md` (`PUSHED`/fix/pending), `review.md` `defer`, deferred/Settled RECOMMEND items in both `resolve.md` files, and `## Out of scope` lines in all reports (`prev/` included, `leave` unless worth a ticket). Mark `CLOSED` layers "not shipped"; add one `branch` item per `MERGED` layer with a local branch. Smallest action per item (`ticket-new` in linked ticket's project or PR repo).
+- Shape: `## Links` (+ `Missing links:`), then `## C<n>` (`C<n>: <kind> — <source> — <action>`, `Destination:`, `Read:`, `Links:`, `Missing links:`, `Text:`), second-to-last line `Open items: <n>`.
 
 ## `WAITING_CLOSE_OUT_APPROVAL`
 
-- Present the `## Links` block and every `C<n>` section: kind, source, action, premise verdict, destination, missing links, and text. The premise verdict for `C<n>` is Item `<n>` in `reports/resolve-close-out.md`; an item with no such Item (numbered after a re-inventory, or after a `resolve` failure) shows "premise unverified".
-- Replies:
-  - `approve` and `approve C<n>[, C<m>]` mean what they do in `close-out` step 6, and the gate states what plain `approve` skips. Before running `approve C<n>[, C<m>]`, check each named item with `grep -m1 -E '^C<n>: (repo-edit|ticket-edit|ticket-new|draft|branch|leave) — '` on the report; if any matches nothing, stop and name it, and the Decisions entry records `Ruling: rejected, no such C<n>`.
-  - Any other text, except `abandon`, is feedback: append it to `requirements.md` under `## Close-out feedback <UTC time>`, write `CLOSE_OUT`, and re-run.
-- The Decisions entry, touchpoint `WAITING_CLOSE_OUT_APPROVAL`, records the approved list in `Ruling:`.
+- Present `## Links` and each `C<n>` (kind, source, action, premise verdict from `resolve-close-out.md` or "premise unverified", destination, missing links, text).
+- `approve` or `approve C<n>[, C<m>]` per `close-out` step 6 (verify each named `C<n>` via `grep -m1 -E '^C<n>: (repo-edit|ticket-edit|ticket-new|draft|branch|leave) — '` on `inventory.md`; halt/reject unmatched without changing state, logging `Ruling: rejected, no such C<n>`). Any other non-`abandon` text appends to `requirements.md` under `## Close-out feedback <UTC>` and re-enters `CLOSE_OUT`. Record approved list in `decisions.md`.
 
 ## Execute
 
-For the approved items, in order:
-1. `tickets`, when any ticket item is approved.
-2. Brief, when any `repo-edit` item is approved.
-3. Branch deletion, for each approved `branch` item.
-4. A final report that prints: every approved `draft` verbatim with its destination and links; the `Text:`, destination and links of each approved ticket item that `tickets` returned as `draft`, or as `skipped` for any reason but the write already being present; the ticket results, with each `mismatch` item's URL and approved `Text:` to fix by hand; the brief invocation; the branches deleted or skipped with reasons; when a deletion detached the checkout, that it is on a detached HEAD at `origin/<trunk>` and `git switch <trunk>` returns to a branch; and "who owns the leftovers is yours".
-5. Cleanup.
-
-After a `tickets` BLOCKED, `retry` or `fix` re-runs Execute from step 1 with the approved list from the last `WAITING_CLOSE_OUT_APPROVAL` Decisions entry.
-
-**`tickets`**. Skill reference: "`close-out` referenced per Paths, step 7 Ticket writes". Agent: `orchestrate-step`. Tokens: `DONE`.
-- Inputs: the `inventory` report, the approved C numbers, and `tickets-previous.md` if any. Before a re-dispatch, when `reports/tickets.md` exists, `mv -f` it to `reports/tickets-previous.md`; a missing report leaves any earlier `tickets-previous.md` in place.
-- Instructions:
-  - "Write only the named items, in order, and run no other gh or MCP write.
-  - Skip an item that `tickets-previous.md` records as `written` or `mismatch`, and report it again with its recorded result and URL; a mismatch was written, so rewriting it would duplicate a new ticket.
-  - Closing lines: one `C<n>: <written|mismatch|skipped|draft> <URL or ->` per item."
-
-**Brief**:
-- Skip it when a `S/stacks/.start.*/requirements.md` has `# Close-out follow-ups: <name>` as its exact first line (`find S/stacks -maxdepth 2 -path '*/.start.*/requirements.md' -exec awk -v L='# Close-out follow-ups: <name>' 'FNR==1 && $0==L {print FILENAME}' {} +`), and report that path.
-- Otherwise `mktemp -d S/stacks/.start.XXXXXX` and write `<provisional>/requirements.md` atomically from: the line `# Close-out follow-ups: <name>`; one line naming the merged PR URLs; the inventory's `## Links` block; and each approved `repo-edit` `## C<n>` section, extracted from the report with `awk`, printing nothing.
-- Report "To start it: in `<worktree>`, invoke orchestrate with `<provisional path>`", for a fresh thread. Do not start it here.
-
-**Branch deletion**: for each approved `branch` item, apply the Branch deletion rule in `close-out` step 7 (referenced per Paths), with `<trunk>` from `stack.json` and `<worktree>` as the checkout it ignores.
-
-**Cleanup**: delete each layer's `S/<branch>/`, then `S/stacks/<name>/`, and report the stack done. The brief's `.start.*` folder survives, and the final report already holds the drafts.
+Run approved items in order (after a `tickets` BLOCKED, `retry`/`fix` restarts from step 1 using the last `WAITING_CLOSE_OUT_APPROVAL` Decisions entry):
+1. **`tickets`** (if any ticket item approved; skill: `close-out` step 7 Ticket writes; agent `orchestrate-step`; Token: `DONE`; inputs: `inventory.md`, approved C numbers, `tickets-previous.md` if any; before re-dispatch `mv -f reports/tickets.md` to `tickets-previous.md`). Write only named items in order; skip items recorded `written`/`mismatch` in `tickets-previous.md`; closing lines `C<n>: <written|mismatch|skipped|draft> <URL or ->`.
+2. **Brief** (if any `repo-edit` approved): skip if a `S/stacks/.start.*/requirements.md` starts with `# Close-out follow-ups: <name>` and report it; else `mktemp -d S/stacks/.start.XXXXXX` and atomically write `# Close-out follow-ups: <name>`, merged PR URLs, `## Links`, and approved `repo-edit` `## C<n>` sections. Report "To start it: in `<worktree>`, invoke orchestrate with `<provisional path>`" (do not start it here).
+3. **Branch deletion**: apply `close-out` step 7 Branch deletion per approved `branch` item (`<trunk>` from `stack.json`, ignoring `<worktree>`).
+4. **Final report**: print approved `draft` items verbatim, any ticket item returned as `draft`/non-duplicate `skipped`, ticket results (with `mismatch` URLs + `Text:`), brief invocation, branch deletion results (noting detached `HEAD` at `origin/<trunk>` if detached), and "who owns the leftovers is yours".
+5. **Cleanup**: run `python3 <ctl> archive --stack <name>` (archives `S/stacks/<name>/` and each layer's `S/<branch>/` into `S/archive/<YYYYMMDDTHHMMSSZ>-<name>/` while leaving any brief `.start.*` folder intact), release lock, and report the stack done.
