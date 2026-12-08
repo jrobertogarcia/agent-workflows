@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -c 'import json, re, sys; path = json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"); sys.exit(2 if re.search(r\"/\\.agent-workflows/.*(stack|state)\\.json$\", path) else 0)'"
+            "command": "python3 -c 'import json, re, sys; path = json.load(sys.stdin).get(\"tool_input\", {}).get(\"file_path\", \"\"); sys.exit(2 if re.search(r\"/\\.agent-workflows/.*/(stack|state)\\.json$\", path) else 0)'"
           }
         ]
       }

@@ -90,7 +90,7 @@ class OrchestrateCliParityTests(unittest.TestCase):
         # Match `<ctl> <cmd> [<subcmd>]` or `ctl.py <cmd> [<subcmd>]`
         pattern = re.compile(r"(?:<ctl>|ctl\.py)\s+([a-z][a-z0-9-]*)(?:\s+([a-z][a-z0-9|-]*))?")
 
-        files_to_scan = [*_all_prose_files(), HOOKS_DIR / "claude-settings.json"]
+        files_to_scan = [*_all_prose_files(), HOOKS_DIR / "claude-settings.json", HOOKS_DIR / "README.md"]
         for path in files_to_scan:
             text = path.read_text(encoding="utf-8")
             for match in pattern.finditer(text):

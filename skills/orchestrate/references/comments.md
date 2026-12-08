@@ -7,7 +7,7 @@ Extends `SKILL.md`.
 Checks run before writes: read `gh pr view <PR> --json state,title,body,headRefName,baseRefName,headRefOid` (`OPEN`, `headRefName == current branch`), verify clean tree (drift check 0), `git fetch origin`, and `HEAD == headRefOid`; halt on any failure. Then:
 - `<base_sha>` = `git merge-base origin/<baseRefName> HEAD`.
 - Write synthesized `plan.md`: `## Goal` (PR title + body `## What` or first paragraph), `## Changes` (`git diff --stat <base_sha>...HEAD`), `## Out of Scope` (body statement or `"none stated"`).
-- Initialize `state.json` via `python3 <ctl> state init --branch <branch> --repo <repo> --target <baseRefName> --base-sha <base_sha> --tip-sha <HEAD> --phase RELEASED --pass validate` and set `--gate-1 true --gate-2 false --approved-sha <HEAD>`.
+- Initialize `state.json` via `python3 <ctl> state init --branch <branch> --repo <repo> --target <baseRefName> --base-sha <base_sha> --tip-sha <HEAD> --phase RELEASED --pass validate`, then `python3 <ctl> state transition --branch <branch> --to RELEASED --gate-1 true --gate-2 false --approved-sha <HEAD>`.
 
 ## Address
 
