@@ -212,12 +212,9 @@ class GenericCommandAdapter(EvalAdapter):
     name = "command"
 
     def __init__(self, command: str, extra_args: tuple[str, ...] = ()) -> None:
-        if not command or not command.strip():
-            raise ValueError("GenericCommandAdapter requires a non-empty command string")
-        tokens = shlex.split(command)
+        tokens = shlex.split(command) if command else []
         if not tokens:
-            raise ValueError("GenericCommandAdapter command parsed to zero tokens")
-        self.command_template = command
+            raise ValueError("GenericCommandAdapter requires a non-empty command string")
         self._base_tokens = tokens
         self.extra_args = tuple(extra_args)
 

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -66,14 +66,8 @@ class TrialReport:
             "returncode": self.returncode,
             "timed_out": self.timed_out,
             "error": self.error,
-            "env_checks": [
-                {"name": c.name, "passed": c.passed, "detail": c.detail}
-                for c in self.env_checks
-            ],
-            "trajectory_checks": [
-                {"name": c.name, "passed": c.passed, "detail": c.detail}
-                for c in self.trajectory_checks
-            ],
+            "env_checks": [asdict(c) for c in self.env_checks],
+            "trajectory_checks": [asdict(c) for c in self.trajectory_checks],
         }
 
 

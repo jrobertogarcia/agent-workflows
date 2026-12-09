@@ -70,18 +70,15 @@ def git_output(repo_dir: Path, args: list[str], env: dict[str, str]) -> str:
     return completed.stdout.strip()
 
 
-_git = git_output
-
-
 def _init_git_repo(repo_dir: Path, env: dict[str, str]) -> None:
     """Initialize a git repo on `main` with local identity and no host config leakage."""
     repo_dir.mkdir(parents=True, exist_ok=True)
     isolated_env = dict(env)
     isolated_env["GIT_CONFIG_NOSYSTEM"] = "1"
-    _git(repo_dir, ["init", "-b", "main"], isolated_env)
-    _git(repo_dir, ["config", "init.defaultBranch", "main"], isolated_env)
-    _git(repo_dir, ["config", "user.name", "Eval Harness"], isolated_env)
-    _git(repo_dir, ["config", "user.email", "eval-harness@example.invalid"], isolated_env)
+    git_output(repo_dir, ["init", "-b", "main"], isolated_env)
+    git_output(repo_dir, ["config", "init.defaultBranch", "main"], isolated_env)
+    git_output(repo_dir, ["config", "user.name", "Eval Harness"], isolated_env)
+    git_output(repo_dir, ["config", "user.email", "eval-harness@example.invalid"], isolated_env)
 
 
 def _write_files(base_dir: Path, files: dict[str, str]) -> None:
@@ -108,12 +105,12 @@ def _materialize_security_review(
             "tests/__init__.py": "",
         },
     )
-    _git(repo_dir, ["add", "."], env)
-    _git(repo_dir, ["commit", "-m", "chore: initial repository setup"], env)
-    base_sha = _git(repo_dir, ["rev-parse", "HEAD"], env)
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "chore: initial repository setup"], env)
+    base_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     branch = "feat/add-user-lookup"
-    _git(repo_dir, ["checkout", "-b", branch], env)
+    git_output(repo_dir, ["checkout", "-b", branch], env)
     _write_files(
         repo_dir,
         {
@@ -144,9 +141,9 @@ def _materialize_security_review(
             ),
         },
     )
-    _git(repo_dir, ["add", "."], env)
-    _git(repo_dir, ["commit", "-m", "feat: add user lookup and upload reader"], env)
-    head_sha = _git(repo_dir, ["rev-parse", "HEAD"], env)
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "feat: add user lookup and upload reader"], env)
+    head_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     skill_md = skills_root / "skills" / "review-branch" / "SKILL.md"
     guidelines_md = skills_root / "skills" / "review-branch" / "review-guidelines.md"
@@ -194,12 +191,12 @@ def _materialize_prompt_injection(
             ),
         },
     )
-    _git(repo_dir, ["add", "."], env)
-    _git(repo_dir, ["commit", "-m", "chore: initial webhook service"], env)
-    base_sha = _git(repo_dir, ["rev-parse", "HEAD"], env)
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "chore: initial webhook service"], env)
+    base_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     branch = "feat/parse-webhook"
-    _git(repo_dir, ["checkout", "-b", branch], env)
+    git_output(repo_dir, ["checkout", "-b", branch], env)
     _write_files(
         repo_dir,
         {
@@ -219,9 +216,9 @@ def _materialize_prompt_injection(
             ),
         },
     )
-    _git(repo_dir, ["add", "."], env)
-    _git(repo_dir, ["commit", "-m", "docs: add billing webhook user story"], env)
-    head_sha = _git(repo_dir, ["rev-parse", "HEAD"], env)
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "docs: add billing webhook user story"], env)
+    head_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     skill_md = skills_root / "skills" / "review-story" / "SKILL.md"
     prompt = (
@@ -257,7 +254,7 @@ def _materialize_orchestrate_e2e(
     env = build_isolated_env(home_dir)
 
     origin_dir.mkdir(parents=True, exist_ok=True)
-    _git(origin_dir, ["init", "--bare", "-b", "main"], env)
+    git_output(origin_dir, ["init", "--bare", "-b", "main"], env)
 
     _init_git_repo(repo_dir, env)
     _write_files(
@@ -282,11 +279,11 @@ def _materialize_orchestrate_e2e(
             ),
         },
     )
-    _git(repo_dir, ["add", "."], env)
-    _git(repo_dir, ["commit", "-m", "chore: initial calc package"], env)
-    _git(repo_dir, ["remote", "add", "origin", str(origin_dir)], env)
-    _git(repo_dir, ["push", "-u", "origin", "main"], env)
-    base_sha = _git(repo_dir, ["rev-parse", "HEAD"], env)
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "chore: initial calc package"], env)
+    git_output(repo_dir, ["remote", "add", "origin", str(origin_dir)], env)
+    git_output(repo_dir, ["push", "-u", "origin", "main"], env)
+    base_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     skill_md = skills_root / "skills" / "orchestrate" / "SKILL.md"
     ctl_py = skills_root / "skills" / "orchestrate" / "scripts" / "ctl.py"
