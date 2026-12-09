@@ -956,10 +956,7 @@ def run_release(
                     "reason": "release_check_failed",
                     "error": "pre-link gh pr view missing PR number",
                 }
-        prs_to_link = list(unmerged_prs)
-        if str(current_pr_num) not in {str(num) for num in prs_to_link}:
-            prs_to_link.append(current_pr_num)
-        deduped_prs = list(dict.fromkeys(str(num) for num in prs_to_link))
+        deduped_prs = list(dict.fromkeys(str(num) for num in (*unmerged_prs, current_pr_num)))
         link_res = gh(["stack", "link", "--base", effective_trunk, *deduped_prs], worktree)
         if link_res.returncode != 0:
             return {
