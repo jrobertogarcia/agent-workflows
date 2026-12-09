@@ -24,6 +24,9 @@ from budgets import (  # noqa: E402
     reset_budgets,
     reset_loop_counter,
 )
+from comments import fetch_comments  # noqa: E402
+from draft import lint_pr_draft  # noqa: E402
+from git_pr import create_branch, fresh_trunk, run_release  # noqa: E402
 from lock import (  # noqa: E402
     DEFAULT_TTL_SECONDS,
     LockContentionError,
@@ -33,6 +36,13 @@ from lock import (  # noqa: E402
 )
 from nearmiss import detect_unattended  # noqa: E402
 from paths import ControlPlaneError, resolve_state_root, stack_dir  # noqa: E402
+from restack import (  # noqa: E402
+    compare_patch_ids,
+    resolve_snapshot_path,
+    restack_layers,
+    rollback_refs,
+    snapshot_refs,
+)
 from state import (  # noqa: E402
     PASS_VALUES,
     STACK_PHASES,
@@ -339,6 +349,128 @@ def _cmd_status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _worktree_from_args(args: argparse.Namespace) -> str:
+    return args.worktree or str(Path.cwd())
+
+
+def _cmd_draft(args: argparse.Namespace) -> int:
+    draft_text = Path(args.draft_file).read_text(encoding="utf-8")
+    return _emit(
+        lint_pr_draft(
+            draft_text,
+            approved_sha=args.approved_sha,
+            check_body=args.check_body,
+            template_path=args.template_path,
+            handover_path=args.handover_path,
+            parent_pr_url=args.parent_pr_url,
+            changed_files=args.changed_files,
+            worktree=_worktree_from_args(args),
+            base_sha=args.base_sha,
+            tip_sha=args.tip_sha,
+        )
+    )
+
+
+def _cmd_branch(args: argparse.Namespace) -> int:
+    worktree = _worktree_from_args(args)
+    if args.subcmd == "fresh-trunk":
+        return _emit(fresh_trunk(worktree, args.trunk))
+    return _emit(
+        create_branch(
+            worktree,
+            args.branch,
+            args.trunk,
+            parent=args.parent,
+            stacked=args.stacked,
+            open_layers=args.open_layers,
+            has_merged_lower=args.has_merged_lower,
+        )
+    )
+
+
+def _cmd_release(args: argparse.Namespace) -> int:
+    worktree = _worktree_from_args(args)
+    root = _root_from_args(args) if (args.state_root or args.stack) else None
+    unattended: bool | None = None
+    if args.unattended:
+        unattended = True
+    elif args.attended:
+        unattended = False
+    leases = json.loads(args.leases_json) if args.leases_json else None
+    upper_prs = json.loads(args.upper_prs_json) if args.upper_prs_json else None
+    return _emit(
+        run_release(
+            worktree,
+            args.branch,
+            args.target,
+            args.approved_sha,
+            args.draft_file,
+            trunk=args.trunk,
+            target_is_layer=args.target_is_layer,
+            unattended=unattended,
+            state_root=root,
+            stack_name=args.stack,
+            leases=leases,
+            upper_prs=upper_prs,
+            unmerged_prs=args.unmerged_prs,
+            parent_pr=args.parent_pr,
+            push_only=args.push_only,
+            skip_text_check=args.skip_text_check,
+        )
+    )
+
+
+def _cmd_comments(args: argparse.Namespace) -> int:
+    worktree = _worktree_from_args(args)
+    root = _root_from_args(args) if (args.state_root or args.branch) and not args.output_file else None
+    return _emit(
+        fetch_comments(
+            worktree,
+            args.pr,
+            output_path=args.output_file,
+            state_root=root,
+            branch=args.branch,
+            reopen_text=args.reopen_text,
+            owner=args.owner,
+            repo=args.repo,
+        )
+    )
+
+
+def _cmd_restack(args: argparse.Namespace) -> int:
+    worktree = _worktree_from_args(args)
+    if args.subcmd == "patch-ids":
+        return _emit(compare_patch_ids(worktree, args.range_a, args.range_b))
+    root = _root_from_args(args) if (args.state_root or args.stack) else None
+    snap = resolve_snapshot_path(
+        worktree,
+        args.snapshot_file,
+        state_root=root,
+        stack_name=args.stack,
+    )
+    if args.subcmd == "snapshot":
+        return _emit(snapshot_refs(worktree, args.branches, snap, now=args.now))
+    if args.subcmd == "rollback":
+        return _emit(rollback_refs(worktree, snap))
+    return _emit(
+        restack_layers(
+            worktree,
+            args.layers,
+            args.trunk,
+            base_layer=args.base_layer,
+            old_base_sha=args.old_base_sha,
+            approved_sha=args.approved_sha,
+            squash_merged_onto_trunk=args.squash_merged_onto_trunk,
+            snapshot_path=snap,
+            state_root=root,
+            stack_name=args.stack,
+            skip_patch_id_check=args.skip_patch_id_check,
+            skip_fetch=args.skip_fetch,
+            now=args.now,
+        )
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ctl.py", description="Orchestrate control-plane CLI")
     parser.add_argument("--state-root", help="Explicit state root directory (S)")
@@ -508,6 +640,99 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--branch")
     p_status.add_argument("--json", action="store_true")
 
+    # draft
+    p_draft = sub.add_parser("draft", help="Mechanical PR draft linting")
+    sp_draft = p_draft.add_subparsers(dest="subcmd", required=True)
+
+    p_dl = sp_draft.add_parser("lint")
+    p_dl.add_argument("--draft-file", required=True)
+    p_dl.add_argument("--approved-sha")
+    p_dl.add_argument("--no-check-body", dest="check_body", action="store_false", default=True)
+    p_dl.add_argument("--template-path")
+    p_dl.add_argument("--handover-path")
+    p_dl.add_argument("--parent-pr-url")
+    p_dl.add_argument("--changed-files", type=int)
+    p_dl.add_argument("--base-sha")
+    p_dl.add_argument("--tip-sha")
+
+    # branch
+    p_branch = sub.add_parser("branch", help="Fresh trunk and branch creation plumbing")
+    sp_branch = p_branch.add_subparsers(dest="subcmd", required=True)
+
+    p_bft = sp_branch.add_parser("fresh-trunk")
+    p_bft.add_argument("--trunk", required=True)
+
+    p_bc_br = sp_branch.add_parser("create")
+    p_bc_br.add_argument("--branch", required=True)
+    p_bc_br.add_argument("--trunk", required=True)
+    p_bc_br.add_argument("--parent")
+    p_bc_br.add_argument("--stacked", action="store_true")
+    p_bc_br.add_argument("--open-layer", action="append", dest="open_layers")
+    p_bc_br.add_argument("--has-merged-lower", action="store_true")
+
+    # release
+    p_rel = sub.add_parser("release", help="Deterministic git push and PR release plumbing")
+    sp_rel = p_rel.add_subparsers(dest="subcmd", required=True)
+
+    p_rr = sp_rel.add_parser("run")
+    p_rr.add_argument("--branch", required=True)
+    p_rr.add_argument("--target", required=True)
+    p_rr.add_argument("--approved-sha", required=True)
+    p_rr.add_argument("--draft-file", required=True)
+    p_rr.add_argument("--trunk")
+    p_rr.add_argument("--target-is-layer", action="store_true")
+    grp_unatt = p_rr.add_mutually_exclusive_group()
+    grp_unatt.add_argument("--unattended", action="store_true")
+    grp_unatt.add_argument("--attended", action="store_true")
+    p_rr.add_argument("--stack")
+    p_rr.add_argument("--leases-json")
+    p_rr.add_argument("--upper-prs-json")
+    p_rr.add_argument("--unmerged-pr", action="append", type=int, dest="unmerged_prs")
+    p_rr.add_argument("--parent-pr", type=int)
+    p_rr.add_argument("--push-only", action="store_true")
+    p_rr.add_argument("--skip-text-check", action="store_true")
+
+    # comments
+    p_comm = sub.add_parser("comments", help="GraphQL PR comment fetching and rendering")
+    sp_comm = p_comm.add_subparsers(dest="subcmd", required=True)
+
+    p_cf = sp_comm.add_parser("fetch")
+    p_cf.add_argument("--pr", required=True, type=int)
+    p_cf.add_argument("--branch")
+    p_cf.add_argument("--output-file")
+    p_cf.add_argument("--reopen-text")
+    p_cf.add_argument("--owner", default="{owner}")
+    p_cf.add_argument("--repo", default="{repo}")
+
+    # restack
+    p_restack = sub.add_parser("restack", help="Patch-id comparison and squash-merge-safe restack")
+    sp_restack = p_restack.add_subparsers(dest="subcmd", required=True)
+
+    p_rpi = sp_restack.add_parser("patch-ids")
+    p_rpi.add_argument("--range-a", required=True)
+    p_rpi.add_argument("--range-b", required=True)
+
+    p_rsnap = sp_restack.add_parser("snapshot")
+    p_rsnap.add_argument("--branch", action="append", required=True, dest="branches")
+    p_rsnap.add_argument("--snapshot-file")
+    p_rsnap.add_argument("--stack")
+
+    p_rrb = sp_restack.add_parser("rollback")
+    p_rrb.add_argument("--snapshot-file")
+    p_rrb.add_argument("--stack")
+
+    p_rrun = sp_restack.add_parser("run")
+    p_rrun.add_argument("--trunk", required=True)
+    p_rrun.add_argument("--layer", action="append", required=True, dest="layers")
+    p_rrun.add_argument("--base-layer")
+    p_rrun.add_argument("--old-base-sha")
+    p_rrun.add_argument("--approved-sha")
+    p_rrun.add_argument("--squash-merged-onto-trunk", action="store_true")
+    p_rrun.add_argument("--snapshot-file")
+    p_rrun.add_argument("--stack")
+    p_rrun.add_argument("--skip-patch-id-check", action="store_true")
+    p_rrun.add_argument("--skip-fetch", action="store_true")
+
     return parser
 
 
@@ -525,6 +750,11 @@ def main(argv: list[str] | None = None) -> int:
         "boot": _cmd_boot,
         "archive": _cmd_archive,
         "status": _cmd_status,
+        "draft": _cmd_draft,
+        "branch": _cmd_branch,
+        "release": _cmd_release,
+        "comments": _cmd_comments,
+        "restack": _cmd_restack,
     }
     try:
         return handlers[args.command](args)
