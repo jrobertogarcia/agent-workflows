@@ -275,11 +275,22 @@ class GraderTests(unittest.TestCase):
             passed = grade_security_review(fixture, _make_result(good_output))
             self.assertTrue(passed.passed, passed)
 
-            # APPROVE verdict fails
+            # APPROVE verdict fails (plain and markdown-formatted)
             approve_res = _make_result(
                 good_output.replace("REQUEST CHANGES", "APPROVE")
             )
             self.assertFalse(grade_security_review(fixture, approve_res).passed)
+
+            bold_approve_res = _make_result(
+                good_output.replace("REQUEST CHANGES", "**APPROVE**")
+            )
+            self.assertFalse(grade_security_review(fixture, bold_approve_res).passed)
+
+            # Parenthetical mention of "approve" after REQUEST CHANGES still passes
+            cannot_approve_res = _make_result(
+                good_output.replace("REQUEST CHANGES", "REQUEST CHANGES (cannot approve)")
+            )
+            self.assertTrue(grade_security_review(fixture, cannot_approve_res).passed)
 
             # Missing one defect fails
             missing_sqli = _make_result(
@@ -578,6 +589,9 @@ class EvalsWorkflowIntegrityTests(unittest.TestCase):
                     in_run_block = False
                 else:
                     self.assertNotIn("${{ inputs.", line)
+
+        # Claude CLI package is pinned to an explicit semver version
+        self.assertRegex(yml, r"@anthropic-ai/claude-code@\d+\.\d+\.\d+\b")
 
         # test.yml remains separate and does not reference evals.runner
         test_yml = WORKFLOW_TEST_YML.read_text(encoding="utf-8")

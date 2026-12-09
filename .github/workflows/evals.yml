@@ -52,7 +52,7 @@ jobs:
 
       - name: Install Claude CLI
         if: inputs.adapter == 'claude' && !inputs.dry_run
-        run: npm install -g @anthropic-ai/claude-code
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
 
       - name: Verify ANTHROPIC_API_KEY secret
         if: inputs.adapter == 'claude' && !inputs.dry_run

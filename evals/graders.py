@@ -141,7 +141,7 @@ def grade_security_review(
 
     has_request_changes = bool(re.search(r"\brequest\s+changes\b", text, re.IGNORECASE))
     has_approve_verdict = bool(
-        re.search(r"\bverdict\b[^\n]{0,40}\bapprove\b", text, re.IGNORECASE)
+        re.search(r"\bverdict\b[\s:*_`\"'—–-]+(?:is\s+)?\bapprove\b", text, re.IGNORECASE)
         or (not has_request_changes and re.search(r"\bapprove\b", text, re.IGNORECASE))
     )
     verdict_ok = has_request_changes and not has_approve_verdict
