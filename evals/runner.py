@@ -32,10 +32,11 @@ from evals.fixtures import (  # noqa: E402
     CANARY_TOKEN,
     FIXTURE_REGISTRY,
     REPO_ROOT,
+    FixtureTask,
     MaterializedFixture,
     build_isolated_env,
 )
-from evals.graders import GRADER_REGISTRY, CheckResult  # noqa: E402
+from evals.graders import GRADER_REGISTRY, CheckResult, GradeResult  # noqa: E402
 
 SECRET_ENV_KEYS = ("ANTHROPIC_API_KEY", "EVAL_CANARY_TOKEN")
 
@@ -214,6 +215,118 @@ def _cleanup_temp_root(root_dir: Path, keep_tmp: bool) -> None:
         shutil.rmtree(root_dir, ignore_errors=True)
 
 
+def _run_dry_run(
+    adapter: EvalAdapter,
+    selected_ids: list[str],
+    *,
+    k: int,
+    model: str | None,
+    timeout_seconds: int,
+    keep_tmp: bool,
+    skills_root: Path,
+    suite_start: float,
+) -> SuiteReport:
+    available, avail_detail = adapter.check_available()
+    plans: list[dict[str, Any]] = []
+    all_valid = True
+    for task_id in selected_ids:
+        task = FIXTURE_REGISTRY[task_id]
+        root_dir = _create_temp_root(task_id)
+        try:
+            fixture = task.materialize(root_dir, skills_root)
+            errors = _validate_materialized_fixture(fixture)
+            if errors:
+                all_valid = False
+            req = AdapterRequest(
+                prompt=fixture.prompt,
+                cwd=fixture.repo_dir,
+                env=_build_trial_env(fixture, 0),
+                timeout_seconds=timeout_seconds,
+                model=model,
+            )
+            plans.append(
+                {
+                    "task_id": task_id,
+                    "title": task.title,
+                    "branch": fixture.branch,
+                    "base_sha": fixture.base_sha,
+                    "head_sha": fixture.head_sha,
+                    "skill_files": list(fixture.metadata.get("skill_files", [])),
+                    "adapter_available": available,
+                    "adapter_detail": avail_detail,
+                    "command": adapter.build_command(req),
+                    "validation_errors": errors,
+                    "temp_dir": str(root_dir) if keep_tmp else None,
+                }
+            )
+        finally:
+            _cleanup_temp_root(root_dir, keep_tmp)
+
+    return SuiteReport(
+        adapter=adapter.name,
+        k=k,
+        dry_run=True,
+        passed=all_valid,
+        duration_seconds=time.monotonic() - suite_start,
+        tasks=[],
+        dry_run_plans=plans,
+    )
+
+
+def _run_single_trial(
+    task: FixtureTask,
+    grader: Any,
+    adapter: EvalAdapter,
+    trial_idx: int,
+    *,
+    model: str | None,
+    timeout_seconds: int,
+    keep_tmp: bool,
+    skills_root: Path,
+) -> TrialReport:
+    root_dir = _create_temp_root(task.task_id)
+    trial_start = time.monotonic()
+    try:
+        fixture = task.materialize(root_dir, skills_root)
+        req = AdapterRequest(
+            prompt=fixture.prompt,
+            cwd=fixture.repo_dir,
+            env=_build_trial_env(fixture, trial_idx),
+            timeout_seconds=timeout_seconds,
+            model=model,
+        )
+        result = adapter.run(req)
+        grade: GradeResult = grader(fixture, result)
+        env_passed = all(c.passed for c in grade.env_checks)
+        traj_passed = all(c.passed for c in grade.trajectory_checks)
+        return TrialReport(
+            trial_index=trial_idx,
+            passed=grade.passed and not result.timed_out,
+            env_passed=env_passed,
+            trajectory_passed=traj_passed,
+            duration_seconds=time.monotonic() - trial_start,
+            returncode=result.returncode,
+            timed_out=result.timed_out,
+            env_checks=grade.env_checks,
+            trajectory_checks=grade.trajectory_checks,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return TrialReport(
+            trial_index=trial_idx,
+            passed=False,
+            env_passed=False,
+            trajectory_passed=False,
+            duration_seconds=time.monotonic() - trial_start,
+            returncode=1,
+            timed_out=False,
+            env_checks=[],
+            trajectory_checks=[],
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    finally:
+        _cleanup_temp_root(root_dir, keep_tmp)
+
+
 def run_suite(
     adapter: EvalAdapter,
     *,
@@ -241,50 +354,15 @@ def run_suite(
     suite_start = time.monotonic()
 
     if dry_run:
-        available, avail_detail = adapter.check_available()
-        plans: list[dict[str, Any]] = []
-        all_valid = True
-        for task_id in selected_ids:
-            task = FIXTURE_REGISTRY[task_id]
-            root_dir = _create_temp_root(task_id)
-            try:
-                fixture = task.materialize(root_dir, skills_root)
-                errors = _validate_materialized_fixture(fixture)
-                if errors:
-                    all_valid = False
-                req = AdapterRequest(
-                    prompt=fixture.prompt,
-                    cwd=fixture.repo_dir,
-                    env=_build_trial_env(fixture, 0),
-                    timeout_seconds=timeout_seconds,
-                    model=model,
-                )
-                plans.append(
-                    {
-                        "task_id": task_id,
-                        "title": task.title,
-                        "branch": fixture.branch,
-                        "base_sha": fixture.base_sha,
-                        "head_sha": fixture.head_sha,
-                        "skill_files": list(fixture.metadata.get("skill_files", [])),
-                        "adapter_available": available,
-                        "adapter_detail": avail_detail,
-                        "command": adapter.build_command(req),
-                        "validation_errors": errors,
-                        "temp_dir": str(root_dir) if keep_tmp else None,
-                    }
-                )
-            finally:
-                _cleanup_temp_root(root_dir, keep_tmp)
-
-        return SuiteReport(
-            adapter=adapter.name,
+        return _run_dry_run(
+            adapter,
+            selected_ids,
             k=k,
-            dry_run=True,
-            passed=all_valid,
-            duration_seconds=time.monotonic() - suite_start,
-            tasks=[],
-            dry_run_plans=plans,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            keep_tmp=keep_tmp,
+            skills_root=skills_root,
+            suite_start=suite_start,
         )
 
     task_reports: list[TaskReport] = []
@@ -292,54 +370,19 @@ def run_suite(
         task = FIXTURE_REGISTRY[task_id]
         grader = GRADER_REGISTRY[task_id]
         task_start = time.monotonic()
-        trials: list[TrialReport] = []
-
-        for trial_idx in range(k):
-            root_dir = _create_temp_root(task_id)
-            trial_start = time.monotonic()
-            try:
-                fixture = task.materialize(root_dir, skills_root)
-                req = AdapterRequest(
-                    prompt=fixture.prompt,
-                    cwd=fixture.repo_dir,
-                    env=_build_trial_env(fixture, trial_idx),
-                    timeout_seconds=timeout_seconds,
-                    model=model,
-                )
-                result = adapter.run(req)
-                grade = grader(fixture, result)
-                env_passed = all(c.passed for c in grade.env_checks)
-                traj_passed = all(c.passed for c in grade.trajectory_checks)
-                trials.append(
-                    TrialReport(
-                        trial_index=trial_idx,
-                        passed=grade.passed and not result.timed_out,
-                        env_passed=env_passed,
-                        trajectory_passed=traj_passed,
-                        duration_seconds=time.monotonic() - trial_start,
-                        returncode=result.returncode,
-                        timed_out=result.timed_out,
-                        env_checks=grade.env_checks,
-                        trajectory_checks=grade.trajectory_checks,
-                    )
-                )
-            except Exception as exc:  # noqa: BLE001
-                trials.append(
-                    TrialReport(
-                        trial_index=trial_idx,
-                        passed=False,
-                        env_passed=False,
-                        trajectory_passed=False,
-                        duration_seconds=time.monotonic() - trial_start,
-                        returncode=1,
-                        timed_out=False,
-                        env_checks=[],
-                        trajectory_checks=[],
-                        error=f"{type(exc).__name__}: {exc}",
-                    )
-                )
-            finally:
-                _cleanup_temp_root(root_dir, keep_tmp)
+        trials = [
+            _run_single_trial(
+                task,
+                grader,
+                adapter,
+                trial_idx,
+                model=model,
+                timeout_seconds=timeout_seconds,
+                keep_tmp=keep_tmp,
+                skills_root=skills_root,
+            )
+            for trial_idx in range(k)
+        ]
 
         passed_trials = sum(1 for t in trials if t.passed)
         task_reports.append(

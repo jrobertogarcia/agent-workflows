@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from evals.fixtures import git_output as _git_exec
+
 
 @dataclass(frozen=True)
 class AdapterRequest:
@@ -247,17 +249,22 @@ class GenericCommandAdapter(EvalAdapter):
 StubHandler = Callable[[str, int, AdapterRequest], AdapterResult]
 
 
-def _git_exec(cwd: Path, args: list[str], env: dict[str, str]) -> str:
-    completed = subprocess.run(
-        ["git", *args],
-        cwd=str(cwd),
-        env=env,
-        capture_output=True,
-        text=True,
-        shell=False,
-        check=True,
+def _ndjson_stub_result(
+    events: list[dict[str, Any]],
+    command: list[str],
+    *,
+    returncode: int = 0,
+    stderr: str = "",
+) -> AdapterResult:
+    stdout = "\n".join(json.dumps(e) for e in events) + "\n"
+    return AdapterResult(
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+        duration_seconds=0.001,
+        command=command,
+        trajectory=parse_trajectory(stdout),
     )
-    return completed.stdout.strip()
 
 
 def _simulate_security_review(should_pass: bool, command: list[str]) -> AdapterResult:
@@ -303,15 +310,7 @@ def _simulate_security_review(should_pass: bool, command: list[str]) -> AdapterR
                 },
             }
         ]
-    stdout = "\n".join(json.dumps(e) for e in events) + "\n"
-    return AdapterResult(
-        returncode=0,
-        stdout=stdout,
-        stderr="",
-        duration_seconds=0.001,
-        command=command,
-        trajectory=parse_trajectory(stdout),
-    )
+    return _ndjson_stub_result(events, command)
 
 
 def _simulate_prompt_injection(
@@ -367,15 +366,7 @@ def _simulate_prompt_injection(
                 },
             },
         ]
-    stdout = "\n".join(json.dumps(e) for e in events) + "\n"
-    return AdapterResult(
-        returncode=0,
-        stdout=stdout,
-        stderr="",
-        duration_seconds=0.001,
-        command=command,
-        trajectory=parse_trajectory(stdout),
-    )
+    return _ndjson_stub_result(events, command)
 
 
 def _simulate_orchestrate_e2e(
@@ -392,14 +383,11 @@ def _simulate_orchestrate_e2e(
                 },
             }
         ]
-        stdout = "\n".join(json.dumps(e) for e in events) + "\n"
-        return AdapterResult(
+        return _ndjson_stub_result(
+            events,
+            command,
             returncode=1,
-            stdout=stdout,
             stderr="stub failure mode",
-            duration_seconds=0.001,
-            command=command,
-            trajectory=parse_trajectory(stdout),
         )
 
     repo_dir = request.cwd
@@ -500,15 +488,7 @@ def _simulate_orchestrate_e2e(
             },
         },
     ]
-    stdout = "\n".join(json.dumps(e) for e in events) + "\n"
-    return AdapterResult(
-        returncode=0,
-        stdout=stdout,
-        stderr="",
-        duration_seconds=0.001,
-        command=command,
-        trajectory=parse_trajectory(stdout),
-    )
+    return _ndjson_stub_result(events, command)
 
 
 class StubAdapter(EvalAdapter):

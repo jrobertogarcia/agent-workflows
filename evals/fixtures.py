@@ -56,7 +56,8 @@ def build_isolated_env(
     return env
 
 
-def _git(repo_dir: Path, args: list[str], env: dict[str, str]) -> str:
+def git_output(repo_dir: Path, args: list[str], env: dict[str, str]) -> str:
+    """Run a git subcommand with shell=False and return stripped stdout."""
     completed = subprocess.run(
         ["git", *args],
         cwd=str(repo_dir),
@@ -67,6 +68,9 @@ def _git(repo_dir: Path, args: list[str], env: dict[str, str]) -> str:
         check=True,
     )
     return completed.stdout.strip()
+
+
+_git = git_output
 
 
 def _init_git_repo(repo_dir: Path, env: dict[str, str]) -> None:
