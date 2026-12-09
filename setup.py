@@ -382,11 +382,16 @@ class FileSystemManager:
                     return any(is_marker_line(line.strip()) for line in lines[1:i])
             return False
 
+        saw_non_empty = False
         for line in lines:
             stripped = line.strip()
             if not stripped:
                 continue
-            if stripped.startswith("#") or stripped.startswith("<!--"):
+            if not saw_non_empty:
+                saw_non_empty = True
+                if stripped == "# source: agent-workflows":
+                    return True
+            if stripped.startswith("<!--"):
                 if is_marker_line(stripped):
                     return True
                 continue

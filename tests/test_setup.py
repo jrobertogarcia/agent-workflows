@@ -320,6 +320,26 @@ class ManagedTargetTests(SetupTestCase):
         self.assertFalse(self.fs.is_managed_target(user_file, self.repo_dir))
         self.assertFalse(self.fs.is_managed_target(user_dir, self.repo_dir))
 
+    def test_markdown_heading_does_not_skip_to_later_source_marker(self):
+        heading_then_html = self.root / "heading-html.md"
+        heading_then_html.write_text("# User Notes\n\n<!-- Source: agent-workflows -->\n", encoding="utf-8")
+        heading_then_hash = self.root / "heading-hash.md"
+        heading_then_hash.write_text("# User Notes\n# source: agent-workflows\n", encoding="utf-8")
+
+        self.assertFalse(self.fs.is_managed_target(heading_then_html, self.repo_dir))
+        self.assertFalse(self.fs.is_managed_target(heading_then_hash, self.repo_dir))
+
+        codex_toml = self.root / "agent.toml"
+        codex_toml.write_text('# source: agent-workflows\nname = "x"\n', encoding="utf-8")
+        leading_html_comments = self.root / "legacy-rule.md"
+        leading_html_comments.write_text(
+            "<!-- header -->\n<!-- Source: agent-workflows -->\n# Heading\n",
+            encoding="utf-8",
+        )
+
+        self.assertTrue(self.fs.is_managed_target(codex_toml, self.repo_dir))
+        self.assertTrue(self.fs.is_managed_target(leading_html_comments, self.repo_dir))
+
 
 class LinkOrCopyTests(SetupTestCase):
     def test_new_target_is_linked_successfully(self):
