@@ -932,7 +932,34 @@ def run_release(
                 "reason": "missing_trunk_for_stack_link",
                 "error": "trunk is required to run gh stack link",
             }
-        deduped_prs = list(dict.fromkeys(str(num) for num in unmerged_prs))
+        current_pr_num = existing_pr.get("number") if pr_is_open and existing_pr else None
+        if current_pr_num is None:
+            pre_link_res = gh(["pr", "view", branch, "--json", "number"], worktree)
+            if pre_link_res.returncode != 0 or not pre_link_res.stdout.strip():
+                return {
+                    "status": "HALT",
+                    "reason": "release_check_failed",
+                    "error": _proc_error(pre_link_res, "pre-link gh pr view failed"),
+                }
+            try:
+                pre_link_data = json.loads(pre_link_res.stdout)
+            except json.JSONDecodeError as exc:
+                return {
+                    "status": "HALT",
+                    "reason": "release_check_failed",
+                    "error": f"pre-link gh pr view returned invalid JSON: {exc}",
+                }
+            current_pr_num = pre_link_data.get("number") if isinstance(pre_link_data, dict) else None
+            if current_pr_num is None:
+                return {
+                    "status": "HALT",
+                    "reason": "release_check_failed",
+                    "error": "pre-link gh pr view missing PR number",
+                }
+        prs_to_link = list(unmerged_prs)
+        if str(current_pr_num) not in {str(num) for num in prs_to_link}:
+            prs_to_link.append(current_pr_num)
+        deduped_prs = list(dict.fromkeys(str(num) for num in prs_to_link))
         link_res = gh(["stack", "link", "--base", effective_trunk, *deduped_prs], worktree)
         if link_res.returncode != 0:
             return {

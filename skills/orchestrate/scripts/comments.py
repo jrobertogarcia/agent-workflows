@@ -188,7 +188,7 @@ def _render_comments_md(
 
 def _collect_review_threads(
     thread_pages: list[dict[str, Any]],
-    pr_author: str,
+    pr_author_login: str | None,
     actionable: list[dict[str, Any]],
     pr_author_items: list[dict[str, Any]],
 ) -> None:
@@ -209,7 +209,7 @@ def _collect_review_threads(
                 parsed_comments.append(
                     {
                         "author": author,
-                        "is_pr_author": author == pr_author,
+                        "is_pr_author": pr_author_login is not None and author == pr_author_login,
                         "body": str(c.get("body") or ""),
                         "url": str(c.get("url") or ""),
                     }
@@ -243,7 +243,7 @@ def _collect_review_threads(
                 pr_author_items.append(
                     {
                         "kind": "thread",
-                        "author": pr_author,
+                        "author": pr_author_login or "[ghost]",
                         "location": loc,
                         "url": parsed_comments[0]["url"],
                         "body": "\n\n".join(c["body"] for c in parsed_comments),
@@ -255,7 +255,7 @@ def _collect_flat_nodes(
     pages: list[dict[str, Any]],
     connection_key: str,
     kind: str,
-    pr_author: str,
+    pr_author_login: str | None,
     actionable: list[dict[str, Any]],
     pr_author_items: list[dict[str, Any]],
     *,
@@ -280,7 +280,7 @@ def _collect_flat_nodes(
             }
             if include_state:
                 entry["state"] = str(node.get("state") or "")
-            if author != pr_author:
+            if pr_author_login is None or author != pr_author_login:
                 actionable.append(entry)
             else:
                 pr_author_items.append(entry)
@@ -322,22 +322,22 @@ def fetch_comments(
     if halt is not None:
         return halt
 
-    pr_author = "[ghost]"
+    pr_author_login: str | None = None
     for page in comment_pages or []:
         pr_node = _extract_pr_node(page)
         if isinstance(pr_node.get("author"), dict) and pr_node["author"].get("login"):
-            pr_author = str(pr_node["author"]["login"])
+            pr_author_login = str(pr_node["author"]["login"])
             break
 
     actionable: list[dict[str, Any]] = []
     pr_author_items: list[dict[str, Any]] = []
 
-    _collect_review_threads(thread_pages or [], pr_author, actionable, pr_author_items)
+    _collect_review_threads(thread_pages or [], pr_author_login, actionable, pr_author_items)
     _collect_flat_nodes(
-        review_pages or [], "reviews", "review body", pr_author, actionable, pr_author_items, include_state=True
+        review_pages or [], "reviews", "review body", pr_author_login, actionable, pr_author_items, include_state=True
     )
     _collect_flat_nodes(
-        comment_pages or [], "comments", "conversation", pr_author, actionable, pr_author_items
+        comment_pages or [], "comments", "conversation", pr_author_login, actionable, pr_author_items
     )
 
     human_tier, human_body = _parse_reopen_text(reopen_text)
@@ -377,7 +377,7 @@ def fetch_comments(
         "status": "OK",
         "count": len(actionable),
         "human_tier": human_tier,
-        "pr_author": pr_author,
+        "pr_author": pr_author_login or "[ghost]",
         "pr_author_comments_count": len(pr_author_items),
         "output_path": str(target_path) if target_path is not None else None,
         "deleted_replies": deleted_replies,

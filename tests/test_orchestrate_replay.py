@@ -413,6 +413,18 @@ class OrchestrateReplayTests(unittest.TestCase):
         self.assertEqual(drift_moved["status"], "HALT")
         self.assertNotEqual(moved_sha, tip_sha)
 
+        # Transitioning to RELEASED while gate_2_release_approved is False is rejected
+        rc_rel, err_rel = fx.ctl(
+            [
+                "state", "transition", "--branch", branch, "--to", "RELEASED",
+                "--tip-sha", moved_sha, "--approved-sha", moved_sha,
+            ],
+            now=t0,
+            expected_rc=1,
+        )
+        self.assertEqual(rc_rel, 1)
+        self.assertEqual(err_rel["status"], "ERROR")
+
         # Advance state to moved tip and release + archive
         fx.ctl(
             [
@@ -967,7 +979,17 @@ class OrchestrateReplayTests(unittest.TestCase):
                 _, res = fx.ctl(["near-miss", "--text", near_miss_text], expected_rc=0)
                 self.assertEqual(res["status"], "near_miss")
 
-        for benign_word in ("attention", "attendee", "attended", "attending", "attendance", "attentive"):
+        for benign_word in (
+            "attention",
+            "attendee",
+            "attended",
+            "attending",
+            "attendance",
+            "attentive",
+            "unattached",
+            "unattainable",
+            "unnatural",
+        ):
             with self.subTest(case="benign", word=benign_word):
                 _, res = fx.ctl(["near-miss", "--text", f"Please pay {benign_word} to this"], expected_rc=0)
                 self.assertEqual(res["status"], "none")

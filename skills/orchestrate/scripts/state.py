@@ -501,6 +501,10 @@ def transition_state(
     if gate_2 is not None:
         out["gates"]["gate_2_release_approved"] = bool(gate_2)
 
+    if to_phase == "RELEASED":
+        if not out["gates"]["gate_2_release_approved"]:
+            raise InvariantError("Cannot enter RELEASED while gate_2_release_approved is False")
+
     if to_phase == "PLANNING":
         out["gates"]["gate_1_plan_approved"] = False
         out["loop_counters"]["plan_redispatch_count"] = 0
