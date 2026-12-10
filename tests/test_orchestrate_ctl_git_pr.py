@@ -702,6 +702,102 @@ class ReleasePlumbingTests(unittest.TestCase):
             self.assertEqual(_git(work, "ls-remote", "origin", "refs/heads/feat/l1").split()[0], new_l1)
             self.assertEqual(_git(work, "ls-remote", "origin", "refs/heads/feat/l2").split()[0], new_l2)
 
+    def test_newly_created_stacked_pr_resolved_and_included_in_stack_link(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _, work = _init_repo_with_origin(tmp)
+            _git(work, "switch", "-c", "feat/l1")
+            tip = _commit_file(work, "l1.txt", "v1\n", "l1 commit")
+            draft_file = self._write_draft(tmp / "pr-draft.md", tip)
+
+            created = {"done": False}
+            link_args_seen: list[list[str]] = []
+
+            def fake_gh(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+                if args[:3] == ["pr", "view", "feat/l1"]:
+                    if not created["done"]:
+                        return _completed(args, 1, "", "no pull requests found")
+                    if "--json" in args and "number" in args and args[args.index("--json") + 1] == "number":
+                        return _completed(args, 0, json.dumps({"number": 11}))
+                    return _completed(
+                        args,
+                        0,
+                        json.dumps(
+                            {
+                                "number": 11,
+                                "state": "OPEN",
+                                "baseRefName": "feat/l0",
+                                "headRefOid": tip,
+                                "isDraft": False,
+                                "url": "https://github.com/org/repo/pull/11",
+                            }
+                        ),
+                    )
+                if args[:2] == ["pr", "create"]:
+                    created["done"] = True
+                    return _completed(args, 0, "https://github.com/org/repo/pull/11\n")
+                if args[:2] == ["stack", "link"]:
+                    link_args_seen.append(args)
+                    return _completed(args, 0, "")
+                if args[:1] == ["api"] and "stacks?pull_request=11" in args[1]:
+                    return _completed(
+                        args,
+                        0,
+                        json.dumps([{"pull_requests": [{"number": 10}, {"number": 11}]}]),
+                    )
+                return _completed(args, 1, "", f"unexpected: {args}")
+
+            res = run_release(
+                work,
+                "feat/l1",
+                "feat/l0",
+                tip,
+                draft_file,
+                trunk="main",
+                target_is_layer=True,
+                unmerged_prs=[10],
+                parent_pr=10,
+                gh_runner=fake_gh,
+            )
+            self.assertEqual(res["status"], "OK", res)
+            self.assertEqual(link_args_seen, [["stack", "link", "--base", "main", "10", "11"]])
+
+    def test_pre_link_pr_view_failure_halts_with_release_check_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _, work = _init_repo_with_origin(tmp)
+            _git(work, "switch", "-c", "feat/l1")
+            tip = _commit_file(work, "l1.txt", "v1\n", "l1 commit")
+            draft_file = self._write_draft(tmp / "pr-draft.md", tip)
+
+            link_called = {"called": False}
+
+            def fake_gh(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+                if args[:3] == ["pr", "view", "feat/l1"]:
+                    return _completed(args, 1, "", "gh pr view failed")
+                if args[:2] == ["pr", "create"]:
+                    return _completed(args, 0, "https://github.com/org/repo/pull/11\n")
+                if args[:2] == ["stack", "link"]:
+                    link_called["called"] = True
+                    return _completed(args, 0, "")
+                return _completed(args, 1, "", f"unexpected: {args}")
+
+            res = run_release(
+                work,
+                "feat/l1",
+                "feat/l0",
+                tip,
+                draft_file,
+                trunk="main",
+                target_is_layer=True,
+                unmerged_prs=[10],
+                parent_pr=10,
+                gh_runner=fake_gh,
+            )
+            self.assertEqual(res["status"], "HALT", res)
+            self.assertEqual(res["reason"], "release_check_failed")
+            self.assertFalse(link_called["called"])
+
 
 class CommentsFetchTests(unittest.TestCase):
     def test_parse_paginated_json_adjacent_and_newline(self) -> None:
@@ -882,6 +978,100 @@ class CommentsFetchTests(unittest.TestCase):
             self.assertEqual(res["status"], "NO_COMMENTS")
             self.assertFalse(out_file.exists())
             self.assertTrue(replies_file.exists())
+
+    def test_null_pr_author_does_not_classify_deleted_reviewer_as_pr_author(self) -> None:
+        threads = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {
+                                "pageInfo": {"hasNextPage": False},
+                                "nodes": [
+                                    {
+                                        "isResolved": False,
+                                        "isOutdated": False,
+                                        "path": "src/a.py",
+                                        "line": 10,
+                                        "originalLine": 10,
+                                        "comments": {
+                                            "pageInfo": {"hasNextPage": False},
+                                            "nodes": [
+                                                {"author": None, "body": "Thread from deleted user", "url": "https://gh/t1"}
+                                            ],
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        reviews = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviews": {
+                                "pageInfo": {"hasNextPage": False},
+                                "nodes": [
+                                    {
+                                        "author": None,
+                                        "body": "Review body from deleted user",
+                                        "state": "COMMENTED",
+                                        "url": "https://gh/r1",
+                                        "isMinimized": False,
+                                    }
+                                ],
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        comments = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "author": None,
+                            "comments": {
+                                "pageInfo": {"hasNextPage": False},
+                                "nodes": [
+                                    {
+                                        "author": None,
+                                        "body": "Conversation from deleted user",
+                                        "url": "https://gh/c1",
+                                        "isMinimized": False,
+                                    }
+                                ],
+                            },
+                        }
+                    }
+                }
+            }
+        )
+
+        def fake_gh(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+            query_arg = next(a for a in args if a.startswith("query="))
+            if "reviewThreads" in query_arg:
+                return _completed(args, 0, threads)
+            if "reviews(" in query_arg:
+                return _completed(args, 0, reviews)
+            return _completed(args, 0, comments)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_file = Path(tmpdir) / "comments.md"
+            res = fetch_comments(tmpdir, 7, output_path=out_file, gh_runner=fake_gh)
+            self.assertEqual(res["status"], "OK", res)
+            self.assertEqual(res["count"], 3)
+            self.assertEqual(res["pr_author"], "[ghost]")
+            self.assertEqual(res["pr_author_comments_count"], 0)
+            rendered = out_file.read_text(encoding="utf-8")
+            self.assertIn("Thread from deleted user", rendered)
+            self.assertIn("Review body from deleted user", rendered)
+            self.assertIn("Conversation from deleted user", rendered)
 
 
 class RestackTests(unittest.TestCase):

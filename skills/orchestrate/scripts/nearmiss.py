@@ -12,7 +12,7 @@ OPT_IN_COMMAND_RE = re.compile(
 ANSWERS_HEADING_RE = re.compile(r"^\s*##\s+Answers\s*$", re.IGNORECASE)
 LEADING_UNATTENDED_RE = re.compile(r"^\s*unattended\b", re.IGNORECASE)
 NEAR_MISS_VARIANT_RE = re.compile(
-    r"\b(?:un-?at[a-z-]*|unnat[a-z-]*|un\s+attend[a-z-]*|non-?attended|not\s+attended)\b",
+    r"\b(?:unn?-?at+en[dt][a-z-]*|un\s+at+en[dt][a-z-]*|non-?attended|not\s+attended)\b",
     re.IGNORECASE,
 )
 

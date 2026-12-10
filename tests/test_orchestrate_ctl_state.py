@@ -257,6 +257,13 @@ class SchemaMigrationAndTransitionsTests(unittest.TestCase):
         self.assertIsNone(st["lifecycle"]["blocked_from"])
         self.assertEqual(st["lifecycle"]["pass"], "fix")
 
+        # Entering RELEASED requires gate_2_release_approved == True
+        with self.assertRaises(state_mod.InvariantError):
+            state_mod.transition_state(st, "RELEASED")
+        released = state_mod.transition_state(st, "RELEASED", gate_2=True)
+        self.assertEqual(released["lifecycle"]["phase"], "RELEASED")
+        self.assertTrue(released["gates"]["gate_2_release_approved"])
+
         # Entering PLANNING clears gate_1 and resets plan_redispatch_count
         st["loop_counters"]["plan_redispatch_count"] = 2
         st = state_mod.transition_state(st, "PLANNING", reset_retries=True)
@@ -562,6 +569,7 @@ class NearMissTests(unittest.TestCase):
             "Please pay attention to the attendee list and attendees.",
             "Track attendance for attentive students attending class.",
             "Users can attend and mark attended sessions.",
+            "Keep unattached volumes and unattainable goals out of unnatural prose.",
             "Normal requirement.\n\n## Answers\nunattended\n",
         ]:
             with self.subTest(text=text):

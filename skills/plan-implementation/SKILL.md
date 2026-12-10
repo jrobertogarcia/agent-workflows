@@ -24,6 +24,6 @@ description: Create a detailed implementation plan for a change, including risk-
    Follow project conventions.
 5. **Persist, Present, and Stop**:
    - Write the plan to the path the caller gives; otherwise, when `git branch --show-current` is non-empty, write atomically (temp file in its directory, `mv -f`, creating parent directories as needed) to `~/.agent-workflows/<repo>/<branch>/plan.md`, where `<repo>` is `basename(dirname(git rev-parse --path-format=absolute --git-common-dir))` and `<branch>` is `git branch --show-current`. Overwrite on re-run and report the path written.
-   - **Detached `HEAD` / pre-branch / no-file**: When no path is given and `git branch --show-current` is empty (or when the caller asks not to write a file), do not construct a broken `~/.agent-workflows/<repo>//plan.md` path or write an orphaned file; present the complete plan text in the response only and state explicitly that `plan.md` was not written because `HEAD` is detached or no branch is checked out.
+   - **Detached `HEAD` / pre-branch / no-file**: When no path is given and `git branch --show-current` is empty (or when the caller asks not to write a file), do not construct a broken `~/.agent-workflows/<repo>//plan.md` path or write an orphaned file; present the complete plan text in the response only and state explicitly when `plan.md` was not written because `HEAD` is detached or no branch is checked out.
    - Always present the complete plan text in the response, then stop and wait for approval without writing implementation code.
 
