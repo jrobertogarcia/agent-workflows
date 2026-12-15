@@ -46,8 +46,7 @@ description: Review another person's pull request from its link or number and dr
    - *Hard rules (GitHub UX)*:
      - Standalone: never write "same here" or reference another comment (GitHub orders inline comments by path).
      - Paste-ready: place `path:line` on a line above a fenced ` ```markdown ` block (use a four-backtick outer fence when the comment contains a code fence; no blockquotes).
-     - One thread per issue, including each single-line `💡 Nitpick` (use a general note only for a category-wide nitpick or the same nitpick on 3+ lines).
-     - Write `No body needed` when no general note is needed.
+     - One thread per issue, including each single-line `💡 Nitpick` (category-wide or 3+ identical nitpicks go in a single general note).
    - *Principles*: Warm, direct, concise teammate tone; lead with the point and explain WHY; ask for choices or confirmation; avoid filler praise or hedging; link cited tickets, rules, or code when helpful; stay brief for simple nits or questions and expand with a concrete failure scenario or short snippet when a real bug needs it.
    - *Examples*:
      - Abstract verbosity — Bad: "Consider extracting this logic into a dedicated helper to improve maintainability and separation of concerns." Good: "This repeats the validation block above—could both call the same helper so they stay in sync?"
