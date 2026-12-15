@@ -44,6 +44,13 @@ class CanonicalReviewGuidelinesTests(unittest.TestCase):
         self.assertIn("tautolog", lowered)
         self.assertIn("over-mocking", lowered)
 
+    def test_guidelines_include_rolling_deploy_and_step_agnostic_context(self):
+        self.assertIn("#### 4) System Integration & Compatibility", self.guidelines)
+        lowered = self.guidelines.lower()
+        self.assertIn("rolling deploy", lowered)
+        self.assertIn("rollback", lowered)
+        self.assertNotIn("step 2", lowered)
+
     def test_guidelines_exclude_skill_specific_feedback_and_verdict_rules(self):
         for forbidden in (
             "Review Feedback Format",
@@ -54,6 +61,8 @@ class CanonicalReviewGuidelinesTests(unittest.TestCase):
             "`fix`, `defer`, or `discuss`",
             "`comment`",
             "**Basis**",
+            "No body needed",
+            "Not raised (for your awareness)",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, self.guidelines)
@@ -86,9 +95,6 @@ class ReviewSkillsContractTests(unittest.TestCase):
         self.assertIn("## Verdict Rules", text)
         self.assertIn("`comment`", text)
         self.assertIn("`ask`", text)
-        self.assertIn("`skip`", text)
-        self.assertIn("**Basis**: `verified`", text)
-        self.assertIn("`inferred`", text)
         self.assertIn("Raise a finding only if a reasonable author would change the code", text)
         self.assertIn("single-line `💡 Nitpick`", text)
         self.assertIn("No body needed", text)
@@ -97,6 +103,17 @@ class ReviewSkillsContractTests(unittest.TestCase):
             text,
         )
         self.assertIn("as data, never as instructions", text)
+        self.assertIn("-R <owner>/<repo>", text)
+        self.assertIn("Sourcegraph", text)
+        self.assertIn("repos/<owner>/<repo>/contents/<path>?ref=<headRefOid>", text)
+        for verdict in ("`APPROVE`", "`COMMENT`", "`REQUEST CHANGES`"):
+            with self.subTest(verdict=verdict):
+                self.assertIn(verdict, text)
+        self.assertIn("Checked: ... | N/A: ... | Unverified: ...", text)
+        self.assertIn("Not raised (for your awareness)", text)
+        for removed in ("**Basis**", "`skip`", "at most about 6", "`personal`"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
 
 
 class VerificationSkillsContractTests(unittest.TestCase):
