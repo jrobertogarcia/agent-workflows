@@ -82,7 +82,7 @@ For each raised finding, provide one unified block:
 ## Verdict Rules
 
 Evaluate all findings, checks, and PR state to recommend a single final verdict (the reviewer casts it):
-* **`COMMENT`**: Any draft PR (explicitly flagging blocking defects that must be fixed before ready-for-review), PRs with open questions requiring author confirmation, PRs with access-blocked context on critical areas, or PRs with pending/in-progress required CI checks and no blocking defects ("ready to approve once required checks pass").
+* **`COMMENT`**: Any draft PR (explicitly flagging blocking defects that must be fixed before ready-for-review); or non-draft PRs with no blocking defects that have open questions requiring author confirmation, access-blocked context on critical areas, or pending/in-progress required CI checks ("ready to approve once required checks pass").
 * **`REQUEST CHANGES`**: Non-draft PRs with any `🔴 Critical` finding, a reachable wrong result, a failing required check, or an unmet requirement. (`🟠 Important` findings that change behavior without a wrong result, or concern structure alone, are raised but do not block on their own.)
 * **`APPROVE`**: Otherwise.
 
