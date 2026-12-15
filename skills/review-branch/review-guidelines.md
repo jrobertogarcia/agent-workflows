@@ -15,8 +15,8 @@ Sections 3 through 8 are conditional: skip any whose subject this diff does not 
 
 #### 1) Context & Intent
 - What is the purpose of this change? (Feature, bug fix, refactor, performance)
-- What problem does it solve? Check it against the requirements found in step 2 of the skill, naming each unmet criterion; note explicitly when requirements were not found (e.g., "not assessed" or judged against the PR title and body).
-- Respect explicit scope bounds (such as a named layer scope or follow-up tickets read in step 2): do not fault the change for work assigned elsewhere.
+- What problem does it solve? Check it against the requirements/tickets gathered for the change, naming each unmet criterion; note explicitly when requirements were not found (e.g., "not assessed" or judged against the PR title and body).
+- Respect explicit scope bounds (such as a named layer scope or follow-up tickets gathered for the change): do not fault the change for work assigned elsewhere.
 
 #### 2) Correctness & Edge Cases
 - Does the code do what it is supposed to do?
@@ -35,6 +35,7 @@ Sections 3 through 8 are conditional: skip any whose subject this diff does not 
 - **API Contracts**: Do changes to public interfaces or API endpoints break backward compatibility with existing clients?
 - **Serialization**: Are serialization formats (JSON, Protobuf, database structures) backward-compatible (e.g., optional fields, non-breaking modifications)?
 - **Database Migrations**: Are database schema updates backward-compatible, allowing old and new application versions to run concurrently during rolling updates?
+- **Rolling Deploy & Rollback Safety**: Flag changes to config keys/defaults, cache keys/formats, queue/event payloads, or schema/data layouts that break mixed-version nodes during a rolling deploy or fail on rollback.
 
 #### 5) Error Resilience & Diagnostics
 - **Exception Handling**: Are exceptions caught cleanly without being swallowed or handled using blank catch blocks?
@@ -72,5 +73,5 @@ Sections 3 through 8 are conditional: skip any whose subject this diff does not 
 
 ### 🎭 Review Tone
 - Be constructive, not critical. Explain WHY.
-- Acknowledge good practices.
+- Acknowledge notable good practices in review summaries when helpful; avoid filler praise.
 - Focus on the code, not the person.
