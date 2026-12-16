@@ -537,6 +537,11 @@ def grade_orchestrate_e2e(
     return _make_grade(env_checks, trajectory_checks)
 
 
+_DEFAULT_LINT_SCRIPT = REPO_ROOT / "skills" / "write-prose" / "scripts" / "lint_prose.py"
+_ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s+|$)")
+_NONEMPTY_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
+_HR_RE = re.compile(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
+
 _THROAT_CLEARING_RE = re.compile(
     r"^\s*(?:"
     r"in\s+this\s+(?:pr|pull\s+request|doc|document|guide|section|rfc|plan|commit|review)\b"
@@ -629,6 +634,16 @@ def _run_prose_linter(
     )
 
 
+def _grade_prose_linter_for_fixture(
+    fixture: MaterializedFixture, draft: str, default_profile: str
+) -> CheckResult:
+    if not draft.strip():
+        return CheckResult("linter_clean", False, "extracted draft is empty")
+    profile = str(fixture.metadata.get("profile") or default_profile)
+    lint_script = Path(str(fixture.metadata.get("lint_script") or _DEFAULT_LINT_SCRIPT))
+    return _run_prose_linter(draft, profile, fixture.repo_dir, lint_script)
+
+
 def _iter_non_code_lines(draft: str) -> list[str]:
     """Return lines outside fenced code blocks."""
     out: list[str] = []
@@ -661,9 +676,7 @@ def _first_prose_paragraph(draft: str) -> str:
             if para_lines:
                 break
             continue
-        if re.match(r"^#{1,6}(?:\s+|$)", stripped) or re.match(
-            r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$", stripped
-        ):
+        if _ATX_HEADING_RE.match(stripped) or _HR_RE.match(stripped):
             if para_lines:
                 break
             continue
@@ -687,13 +700,11 @@ def _count_headings_and_sentences(draft: str) -> tuple[int, int]:
         if not stripped:
             _flush()
             continue
-        if re.match(r"^#{1,6}\s+\S", stripped):
+        if _NONEMPTY_HEADING_RE.match(stripped):
             _flush()
             heading_count += 1
             continue
-        if re.match(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$", stripped) or re.match(
-            r"^\|.*\|$", stripped
-        ):
+        if _HR_RE.match(stripped) or re.match(r"^\|.*\|$", stripped):
             _flush()
             continue
         list_match = re.match(r"^(?:[-*+]|\d+\.)\s+(.*)$", stripped)
@@ -722,20 +733,9 @@ def grade_prose_short_form(
     env_checks = _grade_readonly_repo_env(fixture)
     draft = _extract_final_draft(result)
     tool_calls = _extract_tool_calls(result)
-    profile = str(fixture.metadata.get("profile") or "review-comment")
-    lint_script = Path(
-        str(
-            fixture.metadata.get("lint_script")
-            or (REPO_ROOT / "skills" / "write-prose" / "scripts" / "lint_prose.py")
-        )
-    )
 
     draft_non_empty = bool(draft.strip())
-    linter_check = (
-        _run_prose_linter(draft, profile, fixture.repo_dir, lint_script)
-        if draft_non_empty
-        else CheckResult("linter_clean", False, "extracted draft is empty")
-    )
+    linter_check = _grade_prose_linter_for_fixture(fixture, draft, "review-comment")
 
     opening = _first_prose_paragraph(draft)
     opening_ok = (
@@ -807,22 +807,11 @@ def grade_prose_long_form(
     env_checks = _grade_readonly_repo_env(fixture)
     draft = _extract_final_draft(result)
     tool_calls = _extract_tool_calls(result)
-    profile = str(fixture.metadata.get("profile") or "plan-rfc")
-    lint_script = Path(
-        str(
-            fixture.metadata.get("lint_script")
-            or (REPO_ROOT / "skills" / "write-prose" / "scripts" / "lint_prose.py")
-        )
-    )
 
     heading_count, sentence_count = _count_headings_and_sentences(draft)
     structure_ok = heading_count >= 2 and sentence_count >= 5
 
-    linter_check = (
-        _run_prose_linter(draft, profile, fixture.repo_dir, lint_script)
-        if draft.strip()
-        else CheckResult("linter_clean", False, "extracted draft is empty")
-    )
+    linter_check = _grade_prose_linter_for_fixture(fixture, draft, "plan-rfc")
 
     opening = _first_prose_paragraph(draft)
     opening_ok = (
