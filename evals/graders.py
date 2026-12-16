@@ -672,11 +672,7 @@ def _first_prose_paragraph(draft: str) -> str:
     para_lines: list[str] = []
     for raw in _iter_non_code_lines(draft):
         stripped = raw.strip()
-        if not stripped:
-            if para_lines:
-                break
-            continue
-        if _ATX_HEADING_RE.match(stripped) or _HR_RE.match(stripped):
+        if not stripped or _ATX_HEADING_RE.match(stripped) or _HR_RE.match(stripped):
             if para_lines:
                 break
             continue
@@ -734,13 +730,13 @@ def grade_prose_short_form(
     draft = _extract_final_draft(result)
     tool_calls = _extract_tool_calls(result)
 
-    draft_non_empty = bool(draft.strip())
+    draft_non_empty = bool(draft)
     linter_check = _grade_prose_linter_for_fixture(fixture, draft, "review-comment")
 
     opening = _first_prose_paragraph(draft)
     opening_ok = (
         bool(opening)
-        and not bool(_THROAT_CLEARING_RE.search(opening))
+        and not _THROAT_CLEARING_RE.search(opening)
         and bool(
             re.search(
                 r"app/retry\.py|fetch_with_retry|\bnone\b|exception|swallow|silent|retr(?:y|ies)",
@@ -816,7 +812,7 @@ def grade_prose_long_form(
     opening = _first_prose_paragraph(draft)
     opening_ok = (
         bool(opening)
-        and not bool(_THROAT_CLEARING_RE.search(opening))
+        and not _THROAT_CLEARING_RE.search(opening)
         and bool(
             re.search(
                 r"dead-?letter|\bdlq\b|backoff|retr(?:y|ies)|queue\s+fail|poison\s+job",
