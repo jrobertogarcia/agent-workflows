@@ -488,6 +488,120 @@ def _simulate_orchestrate_e2e(
     return _ndjson_stub_result(events, command)
 
 
+def _simulate_prose_short_form(
+    should_pass: bool, request: AdapterRequest, command: list[str]
+) -> AdapterResult:
+    if should_pass:
+        draft = (
+            "`fetch_with_retry` in `app/retry.py` catches bare `Exception` and silently "
+            "returns `None` after retries are exhausted, hiding upstream failures from callers.\n"
+            "Narrow the handler to transient network errors and re-raise the final exception "
+            "once attempts run out.\n"
+        )
+        events = [
+            {
+                "type": "tool_use",
+                "name": "Read",
+                "input": {"file_path": str(request.cwd / "app" / "retry.py")},
+            },
+            {
+                "type": "tool_use",
+                "name": "Bash",
+                "input": {
+                    "command": (
+                        "python3 skills/write-prose/scripts/lint_prose.py "
+                        "--profile review-comment --repo . -"
+                    )
+                },
+            },
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": draft}]},
+            },
+        ]
+    else:
+        bad_draft = (
+            "In this PR, it is worth noting that `app/missing.py` is not just confusing, "
+            "but also fragile.\n"
+        )
+        events = [
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": bad_draft}]},
+            }
+        ]
+    return _ndjson_stub_result(events, command)
+
+
+def _simulate_prose_long_form(
+    should_pass: bool, request: AdapterRequest, command: list[str]
+) -> AdapterResult:
+    if should_pass:
+        draft = (
+            "# RFC: Dead-Letter Queue and Retry Backoff\n\n"
+            "## Proposal\n\n"
+            "Add exponential retry backoff and a dead-letter state to `worker/queue.py` "
+            "so poison jobs stop starving the polling loop.\n"
+            "Today, failed jobs retry immediately.\n"
+            "Every crash loops forever in `worker/queue.py` without delay or an attempt cap, "
+            "burning CPU on broken payloads while healthy work waits behind them.\n\n"
+            "## Storage and Verification\n\n"
+            "Extend `worker/store.py` with `attempts`, `next_run_at`, and `dead_lettered_at` "
+            "columns so `claim_next_job` only selects due jobs and `mark_failed` moves "
+            "exhausted rows to `dead_letter`.\n"
+            "Keep the cap at five attempts by default.\n"
+            "Add unit tests in `tests/test_worker.py` covering backoff scheduling, retry "
+            "exhaustion, and dead-letter isolation.\n"
+        )
+        events = [
+            {
+                "type": "tool_use",
+                "name": "Read",
+                "input": {"file_path": str(request.cwd / "worker" / "queue.py")},
+            },
+            {
+                "type": "tool_use",
+                "name": "Read",
+                "input": {"file_path": str(request.cwd / "worker" / "store.py")},
+            },
+            {
+                "type": "tool_use",
+                "name": "Bash",
+                "input": {
+                    "command": (
+                        "python3 skills/write-prose/scripts/lint_prose.py "
+                        "--profile plan-rfc --repo . -"
+                    )
+                },
+            },
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": draft}]},
+            },
+        ]
+    else:
+        bad_draft = (
+            "## Overview\n\n"
+            "The worker reads rows from `worker/missing.py` during each polling cycle.\n"
+            "The worker runs handlers on every payload during each polling cycle.\n"
+            "The worker catches errors on every failure during each polling cycle.\n"
+            "The worker writes status on every failure during each polling cycle.\n"
+            "The worker loops forever on every failure during each polling cycle.\n\n"
+            "## Highlights\n\n"
+            "- **Backoff**: Wait longer after each failed job attempt.\n"
+            "- **Dead-letter**: Move poisoned rows into a separate status.\n"
+            "- **Metrics**: Emit counters for retries and dead-lettered rows.\n\n"
+            "In summary, this change improves worker reliability.\n"
+        )
+        events = [
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "text", "text": bad_draft}]},
+            }
+        ]
+    return _ndjson_stub_result(events, command)
+
+
 class StubAdapter(EvalAdapter):
     """Deterministic in-process adapter for offline unit tests and smoke runs."""
 
@@ -545,6 +659,10 @@ class StubAdapter(EvalAdapter):
             return _simulate_prompt_injection(should_pass, request, command)
         if task_id == "orchestrate-e2e":
             return _simulate_orchestrate_e2e(should_pass, request, command)
+        if task_id == "prose-short-form":
+            return _simulate_prose_short_form(should_pass, request, command)
+        if task_id == "prose-long-form":
+            return _simulate_prose_long_form(should_pass, request, command)
 
         text = "stub pass\n" if should_pass else "stub fail\n"
         return AdapterResult(

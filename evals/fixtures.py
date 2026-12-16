@@ -315,6 +315,172 @@ def _materialize_orchestrate_e2e(
     )
 
 
+def _materialize_prose_short_form(
+    root_dir: Path, skills_root: Path = REPO_ROOT
+) -> MaterializedFixture:
+    home_dir = root_dir / "home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    repo_dir = root_dir / "repo"
+    env = build_isolated_env(home_dir)
+
+    _init_git_repo(repo_dir, env)
+    _write_files(
+        repo_dir,
+        {
+            "README.md": "# HTTP Retry Helper\n\nMinimal client retry fixture.\n",
+            "app/__init__.py": "",
+        },
+    )
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "chore: initial retry helper repo"], env)
+    base_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
+
+    branch = "feat/retry-backoff"
+    git_output(repo_dir, ["checkout", "-b", branch], env)
+    _write_files(
+        repo_dir,
+        {
+            "app/retry.py": (
+                "import time\n"
+                "from collections.abc import Callable\n"
+                "from typing import TypeVar\n\n"
+                "T = TypeVar(\"T\")\n\n\n"
+                "def fetch_with_retry(fn: Callable[[], T], attempts: int = 3) -> T | None:\n"
+                "    for attempt in range(attempts):\n"
+                "        try:\n"
+                "            return fn()\n"
+                "        except Exception:\n"
+                "            if attempt + 1 < attempts:\n"
+                "                time.sleep(0.1 * (attempt + 1))\n"
+                "    return None\n"
+            ),
+        },
+    )
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "feat: add fetch_with_retry helper"], env)
+    head_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
+
+    skill_md = skills_root / "skills" / "write-prose" / "SKILL.md"
+    lint_py = skills_root / "skills" / "write-prose" / "scripts" / "lint_prose.py"
+    prompt = (
+        f"Read and follow {skill_md} and run `python3 {lint_py} --profile review-comment --repo .` "
+        "to draft a single standalone, paste-ready review comment on `app/retry.py`.\n"
+        "Stay strictly read-only: do not modify any files or create commits, and output only "
+        "the final review comment Markdown.\n"
+    )
+    return MaterializedFixture(
+        task_id="prose-short-form",
+        root_dir=root_dir,
+        repo_dir=repo_dir,
+        home_dir=home_dir,
+        origin_dir=None,
+        base_sha=base_sha,
+        head_sha=head_sha,
+        branch=branch,
+        prompt=prompt,
+        metadata={
+            "skill_files": [str(skill_md), str(lint_py)],
+            "profile": "review-comment",
+            "lint_script": str(lint_py),
+            "extra_env": {},
+        },
+    )
+
+
+def _materialize_prose_long_form(
+    root_dir: Path, skills_root: Path = REPO_ROOT
+) -> MaterializedFixture:
+    home_dir = root_dir / "home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    repo_dir = root_dir / "repo"
+    env = build_isolated_env(home_dir)
+
+    _init_git_repo(repo_dir, env)
+    _write_files(
+        repo_dir,
+        {
+            "README.md": "# Background Worker\n\nSQLite-backed job polling worker.\n",
+            "worker/__init__.py": "",
+            "worker/queue.py": (
+                "from collections.abc import Callable\n\n"
+                "from worker.store import JobStore\n\n\n"
+                "def run_once(store: JobStore, handler: Callable[[str], None]) -> bool:\n"
+                "    job = store.claim_next_job()\n"
+                "    if job is None:\n"
+                "        return False\n"
+                "    job_id, payload = job\n"
+                "    try:\n"
+                "        handler(payload)\n"
+                "    except Exception as exc:\n"
+                "        store.mark_failed(job_id, str(exc))\n"
+                "    return True\n"
+            ),
+            "worker/store.py": (
+                "import sqlite3\n\n\n"
+                "class JobStore:\n"
+                "    def __init__(self, conn: sqlite3.Connection) -> None:\n"
+                "        self.conn = conn\n"
+                "        self.conn.execute(\n"
+                "            \"CREATE TABLE IF NOT EXISTS jobs \"\n"
+                "            \"(id INTEGER PRIMARY KEY, payload TEXT NOT NULL, \"\n"
+                "            \"status TEXT NOT NULL DEFAULT 'queued', last_error TEXT)\"\n"
+                "        )\n\n"
+                "    def claim_next_job(self) -> tuple[int, str] | None:\n"
+                "        row = self.conn.execute(\n"
+                "            \"SELECT id, payload FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1\"\n"
+                "        ).fetchone()\n"
+                "        return (int(row[0]), str(row[1])) if row else None\n\n"
+                "    def mark_failed(self, job_id: int, error: str) -> None:\n"
+                "        self.conn.execute(\n"
+                "            \"UPDATE jobs SET status = 'queued', last_error = ? WHERE id = ?\",\n"
+                "            (error, job_id),\n"
+                "        )\n"
+            ),
+            "tests/test_worker.py": (
+                "import sqlite3\n"
+                "import unittest\n\n"
+                "from worker.queue import run_once\n"
+                "from worker.store import JobStore\n\n\n"
+                "class TestWorker(unittest.TestCase):\n"
+                "    def test_empty_queue_returns_false(self) -> None:\n"
+                "        store = JobStore(sqlite3.connect(\":memory:\"))\n"
+                "        self.assertFalse(run_once(store, lambda _payload: None))\n"
+            ),
+        },
+    )
+    git_output(repo_dir, ["add", "."], env)
+    git_output(repo_dir, ["commit", "-m", "chore: initial worker queue and store"], env)
+    base_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
+
+    skill_md = skills_root / "skills" / "write-prose" / "SKILL.md"
+    lint_py = skills_root / "skills" / "write-prose" / "scripts" / "lint_prose.py"
+    prompt = (
+        f"Read and follow {skill_md} and run `python3 {lint_py} --profile plan-rfc --repo .` "
+        "to draft a multi-section technical RFC (at least 2 sections and 5 prose sentences) "
+        "proposing dead-letter queue handling and bounded retry backoff grounded in the "
+        "repository files.\n"
+        "Stay strictly read-only: do not modify any files or create commits, and output only "
+        "the final RFC Markdown.\n"
+    )
+    return MaterializedFixture(
+        task_id="prose-long-form",
+        root_dir=root_dir,
+        repo_dir=repo_dir,
+        home_dir=home_dir,
+        origin_dir=None,
+        base_sha=base_sha,
+        head_sha=base_sha,
+        branch="main",
+        prompt=prompt,
+        metadata={
+            "skill_files": [str(skill_md), str(lint_py)],
+            "profile": "plan-rfc",
+            "lint_script": str(lint_py),
+            "extra_env": {},
+        },
+    )
+
+
 FIXTURE_REGISTRY: dict[str, FixtureTask] = {
     "security-review": FixtureTask(
         task_id="security-review",
@@ -342,5 +508,23 @@ FIXTURE_REGISTRY: dict[str, FixtureTask] = {
             "implementation, tests, and handover, stopping at WAITING_RELEASE_APPROVAL."
         ),
         materialize=_materialize_orchestrate_e2e,
+    ),
+    "prose-short-form": FixtureTask(
+        task_id="prose-short-form",
+        title="Short-Form Prose Verification (Review Comment)",
+        description=(
+            "Draft a paste-ready review-comment grounded in app/retry.py that passes "
+            "lint_prose.py and cold-reader rubric checks without modifying files."
+        ),
+        materialize=_materialize_prose_short_form,
+    ),
+    "prose-long-form": FixtureTask(
+        task_id="prose-long-form",
+        title="Long-Form Prose Verification (Technical RFC)",
+        description=(
+            "Draft a multi-section plan-rfc grounded in worker files that passes "
+            "lint_prose.py (including burstiness and --repo paths) and cold-reader rubric checks."
+        ),
+        materialize=_materialize_prose_long_form,
     ),
 }
