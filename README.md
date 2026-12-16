@@ -61,7 +61,7 @@ Pass `--ref <tag>` to install a specific release instead, for example to roll ba
 
 If you installed with `link` from a development checkout, `python3 setup.py unlink` works from any checkout (or from `~/.local/share/agent-workflows`) before switching to `python3 setup.py install`. To link a checkout directly instead (for development), use `python3 setup.py link`.
 
-For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, the `orchestrate-step` agent that `orchestrate` dispatches to:
+For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, every agent under `agents/` (`orchestrate-step` and `prose-critic`):
 
 | Host | Skills | Agents |
 | :--- | :--- | :--- |
@@ -72,7 +72,7 @@ For each host whose config directory already exists, `install` and `link` instal
 | Cursor | `~/.cursor/skills/` | — |
 | Windsurf | `~/.windsurf/skills/` | — |
 
-`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model.
+`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model. `prose-critic` omits `model` (inheriting the session model) and declares read-only `tools`, which `setup.py` maps to `tools: [read_file]` on Antigravity and strips on Copilot.
 
 Skills are symlinked, or copied where symlinks fail. Existing entries this repository did not create are skipped unless you pass `--force`:
 
