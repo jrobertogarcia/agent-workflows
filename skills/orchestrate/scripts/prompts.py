@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from checks import COMMITTING_STEPS, RETIRED_STEPS, STEP_TOKENS
+from checks import COMMITTING_STEPS, STEP_TOKENS, validate_step_id
 
 OVERRIDE_SENTENCE = (
     "The human's answers in requirements.md override resolve.md; "
@@ -68,15 +68,20 @@ def resolve_skill_reference(repo_root: str | Path, skill_name: str) -> str:
     return f"the installed `{skill_name}` skill"
 
 
+_SIMPLE_SKILL_MAP: dict[str, str] = {
+    "story": "review-story",
+    "decompose": "phase-breakdown",
+    "plan": "plan-implementation",
+    "resolve": "resolve-open-items",
+    "B": "review-branch",
+    "draft": "create-pr",
+    "upper-check": "validate-commit",
+}
+
+
 def _skill_line(step_id: str, repo_root: str | Path, inputs: dict[str, Any]) -> str:
-    if step_id == "story":
-        return resolve_skill_reference(repo_root, "review-story")
-    if step_id == "decompose":
-        return resolve_skill_reference(repo_root, "phase-breakdown")
-    if step_id == "plan":
-        return resolve_skill_reference(repo_root, "plan-implementation")
-    if step_id == "resolve":
-        return resolve_skill_reference(repo_root, "resolve-open-items")
+    if step_id in _SIMPLE_SKILL_MAP:
+        return resolve_skill_reference(repo_root, _SIMPLE_SKILL_MAP[step_id])
     if step_id in COMMITTING_STEPS:
         commit_ref = resolve_skill_reference(repo_root, "create-commit")
         plan_path = inputs.get("plan")
@@ -84,14 +89,8 @@ def _skill_line(step_id: str, repo_root: str | Path, inputs: dict[str, Any]) -> 
             return f"the approved plan at {plan_path}, committing per {commit_ref}"
         val_ref = resolve_skill_reference(repo_root, "validate-commit")
         return f"{val_ref}, committing per {commit_ref}"
-    if step_id == "B":
-        return resolve_skill_reference(repo_root, "review-branch")
-    if step_id == "draft":
-        return resolve_skill_reference(repo_root, "create-pr")
     if step_id == "replies":
         return "the reply drafting instructions below"
-    if step_id == "upper-check":
-        return resolve_skill_reference(repo_root, "validate-commit")
     if step_id == "inventory":
         return f"{resolve_skill_reference(repo_root, 'close-out')} (steps 3-4 only)"
     if step_id == "tickets":
@@ -335,10 +334,7 @@ def assemble_prompt(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble a self-contained orchestrate-step prompt and dispatch metadata."""
-    if step_id in RETIRED_STEPS:
-        raise ValueError(f"Retired step_id is not supported: {step_id!r}")
-    if step_id not in STEP_TOKENS:
-        raise ValueError(f"Unknown step_id: {step_id!r}")
+    validate_step_id(step_id)
 
     in_map = dict(inputs or {})
     opt_map = dict(options or {})

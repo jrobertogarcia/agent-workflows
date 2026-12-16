@@ -187,8 +187,123 @@ def _extract_decompose_layers(report_text: str) -> list[dict[str, str]]:
     return layers
 
 
+def validate_step_id(step_id: str) -> None:
+    """Raise ValueError if step_id is retired or unknown."""
+    if step_id in RETIRED_STEPS:
+        raise ValueError(f"Retired step_id is not supported: {step_id!r}")
+    if step_id not in STEP_TOKENS:
+        raise ValueError(f"Unknown step_id: {step_id!r}")
+
+
 def _transient(step_id: str, reason: str, **extra: Any) -> dict[str, Any]:
     return {"ok": False, "stopped": False, "transient": True, "step_id": step_id, "reason": reason, **extra}
+
+
+def _validate_step_fields(
+    step_id: str,
+    token: str,
+    lines: list[str],
+    reply_text: str,
+    report_text: str | None,
+    *,
+    purpose: str | None,
+    fix_diff: bool,
+    pre_branch: bool,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Validate step-specific closing lines; return (transient_error, extra_fields)."""
+    extra: dict[str, Any] = {}
+
+    if step_id in ("story", "inventory"):
+        open_items = _parse_int_field(lines, "Open items")
+        if open_items is None:
+            return _transient(step_id, "invalid_open_items"), extra
+        extra["open_items"] = open_items
+
+    elif step_id == "decompose":
+        layers_count = _parse_int_field(lines, "Layers")
+        if layers_count is None or layers_count < 1:
+            return _transient(step_id, "invalid_layers"), extra
+        extra["layers_count"] = layers_count
+        if report_text is not None:
+            layers = _extract_decompose_layers(report_text)
+            if len(layers) != layers_count or any(
+                not lyr["branch"] or not lyr["scope"] for lyr in layers
+            ):
+                return (
+                    _transient(
+                        step_id,
+                        "invalid_decompose_layers",
+                        expected_layers=layers_count,
+                        parsed_layers=len(layers),
+                    ),
+                    extra,
+                )
+            extra["layers"] = layers
+
+    elif step_id == "plan":
+        open_items = _parse_int_field(lines, "Open items")
+        if open_items is None:
+            return _transient(step_id, "invalid_open_items"), extra
+        escalation: str | None = None
+        branch: str | None = None
+        for line in lines:
+            m_esc = _ESCALATION_RE.match(line)
+            if m_esc:
+                escalation = m_esc.group(1).strip()
+            m_br = _BRANCH_RE.match(line)
+            if m_br:
+                branch = m_br.group(1).strip()
+        if escalation not in VALID_ESCALATIONS:
+            return _transient(step_id, "invalid_escalation", raw_escalation=escalation), extra
+        if pre_branch and escalation == "none" and not branch:
+            return _transient(step_id, "missing_branch"), extra
+        extra.update(open_items=open_items, escalation=escalation, branch=branch)
+
+    elif step_id == "resolve":
+        if purpose == "plan":
+            plan_changes = _parse_int_field(lines, "Plan changes")
+            if plan_changes is None:
+                return _transient(step_id, "invalid_plan_changes"), extra
+            extra["plan_changes"] = plan_changes
+        elif purpose == "close-out":
+            inv_changes = _parse_int_field(lines, "Inventory changes")
+            if inv_changes is None:
+                return _transient(step_id, "invalid_inventory_changes"), extra
+            extra["inventory_changes"] = inv_changes
+        elif purpose == "triage":
+            extra["items"] = _parse_items(lines, allow_already_answered=True)
+
+    elif step_id in COMMITTING_STEPS or step_id == "upper-check":
+        reply_nr = extract_not_run(reply_text)
+        report_nr = extract_not_run(report_text) if report_text is not None else []
+        extra["not_run"] = _merge_unique(reply_nr, report_nr)
+
+    elif step_id == "B":
+        open_items = _parse_int_field(lines, "Open items")
+        if open_items is None:
+            return _transient(step_id, "invalid_open_items"), extra
+        findings = _parse_findings(lines)
+        items = _parse_items(lines, allow_already_answered=False)
+        if fix_diff:
+            new_blocking = _parse_int_field(lines, "New blocking")
+            if new_blocking is None:
+                return _transient(step_id, "invalid_new_blocking"), extra
+            extra["new_blocking"] = new_blocking
+        if token == "REQUEST CHANGES" and not any(
+            f["severity"] in ("Critical", "Important") for f in findings.values()
+        ):
+            return _transient(step_id, "request_changes_without_blocking_finding"), extra
+        extra.update(open_items=open_items, findings=findings, items=items)
+
+    elif step_id == "tickets":
+        tickets: dict[int, dict[str, str]] = {}
+        for line in lines:
+            m_tk = _TICKET_RE.match(line)
+            if m_tk:
+                tickets[int(m_tk.group(1))] = {"status": m_tk.group(2), "url": m_tk.group(3)}
+        extra["tickets"] = tickets
+
+    return None, extra
 
 
 def parse_worker_reply(
@@ -201,10 +316,7 @@ def parse_worker_reply(
     pre_branch: bool = False,
 ) -> dict[str, Any]:
     """Parse and validate worker closing lines and step-specific contracts."""
-    if step_id in RETIRED_STEPS:
-        raise ValueError(f"Retired step_id is not supported: {step_id!r}")
-    if step_id not in STEP_TOKENS:
-        raise ValueError(f"Unknown step_id: {step_id!r}")
+    validate_step_id(step_id)
 
     report_text: str | None = None
     if report_path is not None:
@@ -224,8 +336,7 @@ def parse_worker_reply(
     if not m_res:
         return _transient(step_id, "missing_or_invalid_result", raw_result=last_line)
     token = m_res.group(1).strip()
-    valid_tokens = STEP_TOKENS[step_id]
-    if token != "STOPPED" and token not in valid_tokens:
+    if token != "STOPPED" and token not in STEP_TOKENS[step_id]:
         return _transient(step_id, "missing_or_invalid_result", raw_result=last_line)
 
     parsed_report: str | None = None
@@ -249,7 +360,20 @@ def parse_worker_reply(
             "summary": parsed_summary,
         }
 
-    out: dict[str, Any] = {
+    err, extra = _validate_step_fields(
+        step_id,
+        token,
+        lines,
+        reply_text,
+        report_text,
+        purpose=purpose,
+        fix_diff=fix_diff,
+        pre_branch=pre_branch,
+    )
+    if err is not None:
+        return err
+
+    return {
         "ok": True,
         "stopped": False,
         "transient": False,
@@ -257,109 +381,8 @@ def parse_worker_reply(
         "result": token,
         "report": parsed_report,
         "summary": parsed_summary,
+        **extra,
     }
-
-    if step_id == "story":
-        open_items = _parse_int_field(lines, "Open items")
-        if open_items is None:
-            return _transient(step_id, "invalid_open_items")
-        out["open_items"] = open_items
-
-    elif step_id == "decompose":
-        layers_count = _parse_int_field(lines, "Layers")
-        if layers_count is None or layers_count < 1:
-            return _transient(step_id, "invalid_layers")
-        out["layers_count"] = layers_count
-        if report_text is not None:
-            layers = _extract_decompose_layers(report_text)
-            if len(layers) != layers_count or any(
-                not lyr["branch"] or not lyr["scope"] for lyr in layers
-            ):
-                return _transient(
-                    step_id,
-                    "invalid_decompose_layers",
-                    expected_layers=layers_count,
-                    parsed_layers=len(layers),
-                )
-            out["layers"] = layers
-
-    elif step_id == "plan":
-        open_items = _parse_int_field(lines, "Open items")
-        if open_items is None:
-            return _transient(step_id, "invalid_open_items")
-        escalation: str | None = None
-        branch: str | None = None
-        for line in lines:
-            m_esc = _ESCALATION_RE.match(line)
-            if m_esc:
-                escalation = m_esc.group(1).strip()
-            m_br = _BRANCH_RE.match(line)
-            if m_br:
-                branch = m_br.group(1).strip()
-        if escalation not in VALID_ESCALATIONS:
-            return _transient(step_id, "invalid_escalation", raw_escalation=escalation)
-        if pre_branch and escalation == "none" and not branch:
-            return _transient(step_id, "missing_branch")
-        out["open_items"] = open_items
-        out["escalation"] = escalation
-        out["branch"] = branch
-
-    elif step_id == "resolve":
-        if purpose == "plan":
-            plan_changes = _parse_int_field(lines, "Plan changes")
-            if plan_changes is None:
-                return _transient(step_id, "invalid_plan_changes")
-            out["plan_changes"] = plan_changes
-        elif purpose == "close-out":
-            inv_changes = _parse_int_field(lines, "Inventory changes")
-            if inv_changes is None:
-                return _transient(step_id, "invalid_inventory_changes")
-            out["inventory_changes"] = inv_changes
-        elif purpose == "triage":
-            out["items"] = _parse_items(lines, allow_already_answered=True)
-
-    elif step_id in COMMITTING_STEPS or step_id == "upper-check":
-        reply_nr = extract_not_run(reply_text)
-        report_nr = extract_not_run(report_text) if report_text is not None else []
-        out["not_run"] = _merge_unique(reply_nr, report_nr)
-
-    elif step_id == "B":
-        open_items = _parse_int_field(lines, "Open items")
-        if open_items is None:
-            return _transient(step_id, "invalid_open_items")
-        findings = _parse_findings(lines)
-        items = _parse_items(lines, allow_already_answered=False)
-        if fix_diff:
-            new_blocking = _parse_int_field(lines, "New blocking")
-            if new_blocking is None:
-                return _transient(step_id, "invalid_new_blocking")
-            out["new_blocking"] = new_blocking
-        if token == "REQUEST CHANGES" and not any(
-            f["severity"] in ("Critical", "Important") for f in findings.values()
-        ):
-            return _transient(step_id, "request_changes_without_blocking_finding")
-        out["open_items"] = open_items
-        out["findings"] = findings
-        out["items"] = items
-
-    elif step_id == "inventory":
-        open_items = _parse_int_field(lines, "Open items")
-        if open_items is None:
-            return _transient(step_id, "invalid_open_items")
-        out["open_items"] = open_items
-
-    elif step_id == "tickets":
-        tickets: dict[int, dict[str, str]] = {}
-        for line in lines:
-            m_tk = _TICKET_RE.match(line)
-            if m_tk:
-                tickets[int(m_tk.group(1))] = {
-                    "status": m_tk.group(2),
-                    "url": m_tk.group(3),
-                }
-        out["tickets"] = tickets
-
-    return out
 
 
 def _has_verification_evidence(text: str) -> bool:
