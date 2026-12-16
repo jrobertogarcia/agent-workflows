@@ -20,7 +20,7 @@ Plan-mode direction in plan-producing skills is prose, not frontmatter, and is e
 
 ## 2. Core Agent Skills Registry
 
-Below is the structured list of the 23 core skills managed by this repository. Coding agents should trigger these prompts when performing the corresponding lifecycle tasks.
+Below is the structured list of the 24 core skills managed by this repository. Coding agents should trigger these prompts when performing the corresponding lifecycle tasks.
 
 Frontmatter `description` in each SKILL.md is authoritative; keep this table and README in sync when editing descriptions.
 
@@ -49,6 +49,7 @@ Commands in skills:
 | **`review-branch`** | `**/*` | Review the active branch diff against its target branch. Use in a fresh thread before opening a pull request. | [SKILL.md](skills/review-branch/SKILL.md) |
 | **`review-pr`** | `**/*` | Review another person's pull request from its link or number and draft comments for the author without posting. Use when asked to review a PR you did not write. | [SKILL.md](skills/review-pr/SKILL.md) |
 | **`create-pr`** | `**/*` | Push the current branch and open a pull request with a synthesized title and description. Use when a reviewed branch is ready to submit. | [SKILL.md](skills/create-pr/SKILL.md) |
+| **`write-prose`** | `**/*` | Draft and verify cold-reader-friendly human-facing prose with artifact profiles, deterministic linting, fresh-context critique, and user-local Voice Bank calibration. Use when drafting PR descriptions, review comments, RFCs, repo docs, or short updates, or calibrating personal voice exemplars. | [SKILL.md](skills/write-prose/SKILL.md) |
 | **`distill-lessons`** | `**/*` | Codify durable lessons from recent work into project guidelines or documentation. Use sparingly, after a notable discovery. | [SKILL.md](skills/distill-lessons/SKILL.md) |
 | **`triage-feedback`** | `**/*` | File feedback on this project's skills as GitHub issues, recording what the reporter saw without diagnosing it or proposing fixes, and linking matching issues instead of filing duplicates. Writes only after the user approves a preview. Use when you have findings, bugs, or suggestions about these skills to report. | [SKILL.md](skills/triage-feedback/SKILL.md) |
 | **`validate-commit`** | `**/*` | Run formatters, linters, build, and tests to confirm code is ready to commit. Use before committing. | [SKILL.md](skills/validate-commit/SKILL.md) |

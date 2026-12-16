@@ -645,6 +645,21 @@ class GlobalInstallTests(SetupTestCase):
         self.assertFalse((config.home / ".cursor").exists())
         self.assertFalse((config.home / ".windsurf").exists())
 
+    def test_install_global_exposes_write_prose_scripts(self):
+        repo_skills = Path(setup.__file__).resolve().parent / "skills"
+        config = self.make_config()
+        (config.home / ".claude").mkdir(parents=True)
+
+        self.run_quiet(setup.install_global, repo_skills, config, self.fs)
+
+        installed_skill = config.home / ".claude" / "skills" / "write-prose"
+        self.assertTrue((installed_skill / "SKILL.md").is_file())
+        for script_name in ("lint_prose.py", "voice_bank.py"):
+            with self.subTest(script=script_name):
+                script_path = installed_skill / "scripts" / script_name
+                self.assertTrue(script_path.is_file())
+                self.assertTrue(script_path.resolve().is_file())
+
 
 class AgentInstallTests(SetupTestCase):
     HOST_PARENTS = {
@@ -1457,6 +1472,26 @@ class ProjectCompilationTests(SetupTestCase):
         updated_content = cursor_file.read_text(encoding="utf-8")
         self.assertIn('description: "Updated description"', updated_content)
         self.assertIn("Updated body", updated_content)
+
+    def test_compile_project_real_repo_compiles_write_prose_with_inline_profiles_and_fallback(self):
+        repo_skills = Path(setup.__file__).resolve().parent / "skills"
+        project = self.root / "real-write-prose-project"
+        project.mkdir()
+
+        self.run_quiet(setup.compile_project, repo_skills, project, self.fs)
+
+        for rule in (
+            project / ".cursor" / "rules" / "write-prose.mdc",
+            project / ".windsurf" / "rules" / "write-prose.md",
+        ):
+            with self.subTest(rule=rule.name):
+                self.assertTrue(rule.is_file())
+                content = rule.read_text(encoding="utf-8")
+                for profile in ("pr-handover", "review-comment", "plan-rfc", "repo-doc", "short-msg"):
+                    self.assertIn(f"`{profile}`", content)
+                self.assertIn("setup.py project", content)
+                self.assertIn("Single-thread fallback", content)
+                self.assertNotIn("../", content)
 
 
 class InstallRefTests(SetupTestCase):
