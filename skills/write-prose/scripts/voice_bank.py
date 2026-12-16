@@ -115,11 +115,15 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def resolve_voice_path(profile: str, voice_dir: Path | None = None) -> Path:
-    """Validate profile against the allowlist and resolve its Voice Bank path safely."""
+def _validate_profile(profile: str) -> None:
     if profile not in PROFILES:
         valid = ", ".join(sorted(PROFILES))
         raise InvalidProfileError(f"Unsupported profile {profile!r}; expected one of: {valid}")
+
+
+def resolve_voice_path(profile: str, voice_dir: Path | None = None) -> Path:
+    """Validate profile against the allowlist and resolve its Voice Bank path safely."""
+    _validate_profile(profile)
     base_dir = (voice_dir if voice_dir is not None else DEFAULT_VOICE_DIR).resolve()
     target = base_dir / f"{profile}.md"
     if not target.resolve().is_relative_to(base_dir):
@@ -273,11 +277,7 @@ def _parse_entry_block(kind_raw: str, label_raw: str, block_lines: list[str]) ->
 
 def parse_voice_bank(content: str, expected_profile: str) -> list[VoiceEntry]:
     """Parse Voice Bank Markdown into VoiceEntry records, raising on schema corruption."""
-    if expected_profile not in PROFILES:
-        valid = ", ".join(sorted(PROFILES))
-        raise InvalidProfileError(
-            f"Unsupported profile {expected_profile!r}; expected one of: {valid}"
-        )
+    _validate_profile(expected_profile)
     normalized = _normalize_newlines(content)
     if not normalized.strip():
         return []
@@ -342,9 +342,7 @@ def _render_entry(entry: VoiceEntry) -> str:
 
 def render_voice_bank(profile: str, entries: list[VoiceEntry]) -> str:
     """Render a full Voice Bank Markdown document in canonical format."""
-    if profile not in PROFILES:
-        valid = ", ".join(sorted(PROFILES))
-        raise InvalidProfileError(f"Unsupported profile {profile!r}; expected one of: {valid}")
+    _validate_profile(profile)
     parts = [f"# Voice Bank: {profile}"]
     parts.extend(_render_entry(entry) for entry in entries)
     return "\n\n".join(parts) + "\n"
@@ -441,6 +439,15 @@ def _clean_multiline(value: str, field_name: str) -> str:
     return cleaned
 
 
+def _append_and_save(
+    profile: str, path: Path, entry: VoiceEntry, voice_dir: Path | None
+) -> Path:
+    existing = load_entries(profile, voice_dir, strict=True)
+    updated = _prune_entries([*existing, entry])
+    _write_text_atomic(path, render_voice_bank(profile, updated))
+    return path
+
+
 def save_exemplar(
     profile: str,
     label: str,
@@ -463,21 +470,14 @@ def save_exemplar(
         )
     _check_secrets(clean_label, clean_text)
 
-    existing = load_entries(profile, voice_dir, strict=True)
-    updated = _prune_entries(
-        [
-            *existing,
-            VoiceEntry(
-                kind="exemplar",
-                label=clean_label,
-                saved=saved_date,
-                source=source,
-                text=clean_text,
-            ),
-        ]
+    entry = VoiceEntry(
+        kind="exemplar",
+        label=clean_label,
+        saved=saved_date,
+        source=source,
+        text=clean_text,
     )
-    _write_text_atomic(path, render_voice_bank(profile, updated))
-    return path
+    return _append_and_save(profile, path, entry, voice_dir)
 
 
 def save_edit(
@@ -497,22 +497,15 @@ def save_edit(
     clean_after = _clean_multiline(after, "After text")
     _check_secrets(clean_label, clean_before, clean_after)
 
-    existing = load_entries(profile, voice_dir, strict=True)
-    updated = _prune_entries(
-        [
-            *existing,
-            VoiceEntry(
-                kind="edit",
-                label=clean_label,
-                saved=saved_date,
-                source="edit",
-                before=clean_before,
-                after=clean_after,
-            ),
-        ]
+    entry = VoiceEntry(
+        kind="edit",
+        label=clean_label,
+        saved=saved_date,
+        source="edit",
+        before=clean_before,
+        after=clean_after,
     )
-    _write_text_atomic(path, render_voice_bank(profile, updated))
-    return path
+    return _append_and_save(profile, path, entry, voice_dir)
 
 
 def _read_text_file(file_path: str) -> str:
