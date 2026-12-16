@@ -321,10 +321,9 @@ def parse_voice_bank(content: str, expected_profile: str) -> list[VoiceEntry]:
 
 
 def _quote_block(text: str) -> str:
-    quoted: list[str] = []
-    for line in _normalize_newlines(text).split("\n"):
-        quoted.append(f"> {line}" if line else ">")
-    return "\n".join(quoted)
+    return "\n".join(
+        f"> {line}" if line else ">" for line in _normalize_newlines(text).split("\n")
+    )
 
 
 def _render_entry(entry: VoiceEntry) -> str:
@@ -389,10 +388,7 @@ def select_entries(
 
 def _prune_entries(entries: list[VoiceEntry], max_entries: int = MAX_ENTRIES) -> list[VoiceEntry]:
     ranked = sorted(enumerate(entries), key=lambda pair: (pair[1].saved, pair[0]), reverse=True)
-    kept_indices = {idx for idx, _ in ranked[:max_entries]}
-    kept = [(idx, entry) for idx, entry in enumerate(entries) if idx in kept_indices]
-    kept.sort(key=lambda pair: (pair[1].saved, pair[0]))
-    return [entry for _, entry in kept]
+    return [entry for _, entry in reversed(ranked[:max_entries])]
 
 
 def _check_secrets(*texts: str) -> None:
@@ -508,10 +504,6 @@ def save_edit(
     return _append_and_save(profile, path, entry, voice_dir)
 
 
-def _read_text_file(file_path: str) -> str:
-    return Path(file_path).read_text(encoding="utf-8")
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="voice_bank.py",
@@ -570,10 +562,8 @@ def main(argv: list[str] | None = None) -> int:
             output = render_selected_entries(entries)
             if output:
                 sys.stdout.write(output)
-            return 0
-
-        if args.command == "save-exemplar":
-            text = sys.stdin.read() if args.file == "-" else _read_text_file(args.file)
+        elif args.command == "save-exemplar":
+            text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
             save_exemplar(
                 args.profile,
                 args.label,
@@ -582,11 +572,17 @@ def main(argv: list[str] | None = None) -> int:
                 saved=args.date,
                 voice_dir=args.voice_dir,
             )
-            return 0
-
-        if args.command == "save-edit":
-            before = args.before if args.before is not None else _read_text_file(args.before_file)
-            after = args.after if args.after is not None else _read_text_file(args.after_file)
+        else:
+            before = (
+                args.before
+                if args.before is not None
+                else Path(args.before_file).read_text(encoding="utf-8")
+            )
+            after = (
+                args.after
+                if args.after is not None
+                else Path(args.after_file).read_text(encoding="utf-8")
+            )
             save_edit(
                 args.profile,
                 args.label,
@@ -595,15 +591,13 @@ def main(argv: list[str] | None = None) -> int:
                 saved=args.date,
                 voice_dir=args.voice_dir,
             )
-            return 0
+        return 0
     except (SecretDetectedError, MalformedVoiceBankError, InvalidContentError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
     except (InvalidProfileError, ValueError, OSError, UnicodeDecodeError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
-
-    return 2
 
 
 if __name__ == "__main__":
