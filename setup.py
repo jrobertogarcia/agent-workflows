@@ -636,14 +636,24 @@ def install_codex_agent(
 
 
 def build_copilot_agent_md(content: str) -> str:
-    """Returns agent.md with the source marker added and the frontmatter's model line removed."""
+    """Returns agent.md with the source marker added and frontmatter model/tools lines removed."""
     lines = content.splitlines(keepends=True)
     if not lines or lines[0].strip() != "---":
         return FileSystemManager.SIGNATURE_COMMENT + content
     # Match the input's line ending so CRLF frontmatter stays well-formed.
     newline = lines[0][len(lines[0].rstrip("\r\n")):] or "\n"
     end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), len(lines))
-    frontmatter = [line for line in lines[1:end] if not line.startswith("model:")]
+    frontmatter: List[str] = []
+    skipping = False
+    for line in lines[1:end]:
+        if skipping:
+            if line.startswith((" ", "\t", "-")):
+                continue
+            skipping = False
+        if line.startswith(("model:", "tools:")):
+            skipping = True
+            continue
+        frontmatter.append(line)
     return "".join([lines[0], "# source: agent-workflows" + newline, *frontmatter, *lines[end:]])
 
 
@@ -655,7 +665,7 @@ def install_copilot_agent(
     force: bool = False,
     install_dir: Optional[Path] = None,
 ) -> bool:
-    """Generates a Copilot agent file without a model line, so Copilot picks the model."""
+    """Generates a Copilot agent file without model/tools lines, so Copilot uses its own defaults."""
     if not clear_generated_target(target, repo_dir, fs_manager, force, install_dir=install_dir):
         return False
 
@@ -677,7 +687,32 @@ GEMINI_AGENT_TOOLS = (
     "manage_task",
     "search_web",
 )
+GEMINI_READONLY_AGENT_TOOLS = ("read_file",)
+WRITE_AGENT_TOOLS = frozenset({
+    "write",
+    "edit",
+    "multiedit",
+    "bash",
+    "notebookedit",
+    "write_file",
+    "edit_file",
+    "run_command",
+})
 GEMINI_VALID_MODELS = {"inherit", "flash_lite", "flash", "pro"}
+
+
+def _is_readonly_agent(metadata: Dict[str, Any]) -> bool:
+    """Returns True when frontmatter declares a tools allowlist containing no write/exec tools."""
+    raw_tools = metadata.get("tools")
+    if raw_tools is None:
+        return False
+    if isinstance(raw_tools, (list, tuple)):
+        tools = [str(tool).strip().lower() for tool in raw_tools]
+    elif isinstance(raw_tools, str):
+        tools = [tool.strip().lower() for tool in raw_tools.split(",") if tool.strip()]
+    else:
+        return False
+    return all(tool not in WRITE_AGENT_TOOLS for tool in tools)
 
 
 def yaml_string(value: str) -> str:
@@ -713,10 +748,11 @@ def build_gemini_agent_md(name: str, metadata: Dict[str, Any], body: str) -> str
     model = str(metadata.get("model") or "").strip()
     if model in GEMINI_VALID_MODELS:
         lines.append(f"model: {model}")
+    tools = GEMINI_READONLY_AGENT_TOOLS if _is_readonly_agent(metadata) else GEMINI_AGENT_TOOLS
     lines.extend([
         "subagent: true",
         "mainAgent: false",
-        f"tools: [{', '.join(GEMINI_AGENT_TOOLS)}]",
+        f"tools: [{', '.join(tools)}]",
         "---",
     ])
     frontmatter = "\n".join(lines)

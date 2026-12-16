@@ -38,12 +38,25 @@ class SetupTestCase(unittest.TestCase):
         )
         return skill_dir
 
-    def add_agent(self, name="orchestrate-step", description="Test agent", body="# Agent\n\nBody text\n", model=None):
+    def add_agent(
+        self,
+        name="orchestrate-step",
+        description="Test agent",
+        body="# Agent\n\nBody text\n",
+        model=None,
+        tools=None,
+    ):
         agent_dir = self.agents_dir / name
         agent_dir.mkdir(parents=True)
         model_line = f"model: {model}\n" if model is not None else ""
+        if isinstance(tools, (list, tuple)):
+            tools_line = f"tools: [{', '.join(tools)}]\n"
+        elif tools is not None:
+            tools_line = f"tools: {tools}\n"
+        else:
+            tools_line = ""
         (agent_dir / "agent.md").write_text(
-            f"---\nname: {name}\ndescription: {description}\n{model_line}---\n\n{body}",
+            f"---\nname: {name}\ndescription: {description}\n{model_line}{tools_line}---\n\n{body}",
             encoding="utf-8",
         )
         return agent_dir
@@ -651,9 +664,9 @@ class AgentInstallTests(SetupTestCase):
     def agent_dir(self, config, host):
         return next(target.path for target in config.agent_targets if target.name == host)
 
-    def agent_path(self, config, host):
+    def agent_path(self, config, host, name="orchestrate-step"):
         agent_target = next(target for target in config.agent_targets if target.name == host)
-        return agent_target.path / f"orchestrate-step{agent_target.file_suffix}"
+        return agent_target.path / f"{name}{agent_target.file_suffix}"
 
     def link(self, config, **kwargs):
         return self.capture_stdout(setup.install_global, self.skills_dir, config, self.fs, **kwargs)[1]
@@ -867,8 +880,8 @@ class AgentInstallTests(SetupTestCase):
         else:
             self.assertNotIn("model", codex_text)
 
-    def test_build_copilot_agent_md_strips_only_frontmatter_model(self):
-        with self.subTest(case="no model"):
+    def test_build_copilot_agent_md_strips_only_frontmatter_model_and_tools(self):
+        with self.subTest(case="no model or tools"):
             self.assertEqual(
                 setup.build_copilot_agent_md("---\nname: a\n---\n\nBody\n"),
                 "---\n# source: agent-workflows\nname: a\n---\n\nBody\n",
@@ -878,15 +891,41 @@ class AgentInstallTests(SetupTestCase):
                 setup.build_copilot_agent_md("---\nname: a\nmodel: opus\n---\n\nmodel: keep\n"),
                 "---\n# source: agent-workflows\nname: a\n---\n\nmodel: keep\n",
             )
+        with self.subTest(case="inline tools and tools in body"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("---\nname: a\ntools: [Read, Grep, Glob]\n---\n\ntools: keep\n"),
+                "---\n# source: agent-workflows\nname: a\n---\n\ntools: keep\n",
+            )
+        with self.subTest(case="multiline block tools"):
+            self.assertEqual(
+                setup.build_copilot_agent_md(
+                    "---\nname: a\ntools:\n  - Read\n  - Grep\ndescription: keep\n---\n\nBody\n"
+                ),
+                "---\n# source: agent-workflows\nname: a\ndescription: keep\n---\n\nBody\n",
+            )
+        with self.subTest(case="unindented block tools"):
+            self.assertEqual(
+                setup.build_copilot_agent_md(
+                    "---\nname: a\ntools:\n- Read\n- Grep\ndescription: keep\n---\n\nBody\n"
+                ),
+                "---\n# source: agent-workflows\nname: a\ndescription: keep\n---\n\nBody\n",
+            )
+        with self.subTest(case="model and tools combined"):
+            self.assertEqual(
+                setup.build_copilot_agent_md("---\nname: a\nmodel: opus\ntools: [Read, Grep]\n---\n\nBody\n"),
+                "---\n# source: agent-workflows\nname: a\n---\n\nBody\n",
+            )
         with self.subTest(case="crlf"):
             self.assertEqual(
-                setup.build_copilot_agent_md("---\r\nname: a\r\nmodel: opus\r\n---\r\n\r\nBody\r\n"),
+                setup.build_copilot_agent_md(
+                    "---\r\nname: a\r\nmodel: opus\r\ntools: [Read, Grep]\r\n---\r\n\r\nBody\r\n"
+                ),
                 "---\r\n# source: agent-workflows\r\nname: a\r\n---\r\n\r\nBody\r\n",
             )
         with self.subTest(case="no frontmatter"):
             self.assertEqual(
-                setup.build_copilot_agent_md("Body\nmodel: keep\n"),
-                setup.FileSystemManager.SIGNATURE_COMMENT + "Body\nmodel: keep\n",
+                setup.build_copilot_agent_md("Body\nmodel: keep\ntools: keep\n"),
+                setup.FileSystemManager.SIGNATURE_COMMENT + "Body\nmodel: keep\ntools: keep\n",
             )
 
     def test_copilot_agent_replaces_previous_managed_symlink(self):
@@ -951,6 +990,92 @@ class AgentInstallTests(SetupTestCase):
         metadata, body = self.fs.load_frontmatter(installed / "agent.md")
         self.assertNotIn("model", metadata)
         self.assertEqual(body.strip(), "# Agent\n\nBody text")
+
+    def test_gemini_agent_md_readonly_vs_write_tools(self):
+        full_tools_line = f"\ntools: [{', '.join(setup.GEMINI_AGENT_TOOLS)}]\n"
+        readonly_tools_line = f"\ntools: [{', '.join(setup.GEMINI_READONLY_AGENT_TOOLS)}]\n"
+
+        for label, tools in (
+            ("readonly list", ["Read", "Grep", "Glob"]),
+            ("readonly string", "Read, Grep"),
+            ("empty list", []),
+        ):
+            with self.subTest(case=label):
+                rendered = setup.build_gemini_agent_md("prose-critic", {"description": "Critic", "tools": tools}, "Body")
+                self.assertIn(readonly_tools_line, rendered)
+
+        for label, meta in (
+            ("omitted tools", {"description": "Worker"}),
+            ("none tools", {"description": "Worker", "tools": None}),
+        ):
+            with self.subTest(case=label):
+                rendered = setup.build_gemini_agent_md("worker", meta, "Body")
+                self.assertIn(full_tools_line, rendered)
+
+        write_tools = (
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "Bash",
+            "NotebookEdit",
+            "write_file",
+            "edit_file",
+            "run_command",
+        )
+        for write_tool in write_tools:
+            with self.subTest(write_tool=write_tool):
+                rendered = setup.build_gemini_agent_md(
+                    "worker",
+                    {"description": "Worker", "tools": ["Read", write_tool]},
+                    "Body",
+                )
+                self.assertIn(full_tools_line, rendered)
+
+        with self.subTest(case="case-insensitive comma string write tool"):
+            rendered = setup.build_gemini_agent_md("worker", {"description": "Worker", "tools": "Read, bash"}, "Body")
+            self.assertIn(full_tools_line, rendered)
+
+    def test_link_installs_readonly_prose_critic_across_all_hosts(self):
+        self.requires_symlink_support()
+        self.add_skills()
+        self.add_agent(
+            name="prose-critic",
+            description="Cold-read prose critic",
+            body="# Prose Critic\n\nBody text\n",
+            tools=["Read", "Grep", "Glob"],
+        )
+        config = self.make_home()
+
+        self.link(config)
+
+        claude_path = self.agent_path(config, "claude", name="prose-critic")
+        claude_meta, _ = self.fs.load_frontmatter(claude_path)
+        self.assertEqual(claude_meta.get("tools"), ["Read", "Grep", "Glob"])
+        self.assertNotIn("model", claude_meta)
+
+        gemini_path = self.agent_path(config, "gemini", name="prose-critic") / "agent.md"
+        gemini_meta, _ = self.fs.load_frontmatter(gemini_path)
+        self.assertEqual(gemini_meta.get("tools"), ["read_file"])
+        self.assertNotIn("model", gemini_meta)
+
+        copilot_path = self.agent_path(config, "copilot", name="prose-critic")
+        copilot_content = copilot_path.read_text(encoding="utf-8")
+        self.assertIn("# source: agent-workflows", copilot_content)
+        self.assertNotIn("tools:", copilot_content)
+        self.assertNotIn("model:", copilot_content)
+        copilot_meta, copilot_body = self.fs.load_frontmatter(copilot_path)
+        self.assertEqual(copilot_meta.get("name"), "prose-critic")
+        self.assertEqual(copilot_body.strip(), "# Prose Critic\n\nBody text")
+
+        codex_path = self.agent_path(config, "codex", name="prose-critic")
+        codex_text = codex_path.read_text(encoding="utf-8")
+        self.assertIn("# source: agent-workflows", codex_text.splitlines()[:5])
+        if tomllib is not None:
+            parsed = tomllib.loads(codex_text)
+            self.assertEqual(set(parsed), {"name", "description", "developer_instructions"})
+            self.assertEqual(parsed["name"], "prose-critic")
+            self.assertEqual(parsed["description"], "Cold-read prose critic")
+            self.assertEqual(parsed["developer_instructions"], "# Prose Critic\n\nBody text")
 
     def test_gemini_agent_md_keeps_native_models_and_drops_others(self):
         for native in ("inherit", "flash_lite", "flash", "pro"):
