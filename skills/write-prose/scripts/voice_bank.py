@@ -170,13 +170,16 @@ def _update_fence_state(line: str, fence: tuple[str, int] | None) -> tuple[str, 
     return fence
 
 
-def _has_entry_header_outside_fence(text: str) -> bool:
+def _validate_exemplar_fences(text: str) -> None:
     fence: tuple[str, int] | None = None
     for line in _normalize_newlines(text).split("\n"):
         if fence is None and _ENTRY_HEADER_RE.match(line):
-            return True
+            raise InvalidContentError(
+                "Exemplar text must not contain bare '## Exemplar:' or '## Edit:' headings outside code fences"
+            )
         fence = _update_fence_state(line, fence)
-    return False
+    if fence is not None:
+        raise InvalidContentError("Exemplar text contains an unclosed fenced code block")
 
 
 def _validate_date(value: str) -> str:
@@ -313,6 +316,9 @@ def parse_voice_bank(content: str, expected_profile: str) -> list[VoiceEntry]:
             continue
         current[2].append(line)
         fence = _update_fence_state(line, fence)
+
+    if fence is not None:
+        raise MalformedVoiceBankError("Voice Bank file contains an unclosed fenced code block")
 
     if current is not None:
         blocks.append(current)
@@ -460,10 +466,7 @@ def save_exemplar(
         raise ValueError(f"Unsupported source {source!r}; expected one of: {', '.join(sorted(VALID_SOURCES))}")
     saved_date = _validate_date(saved) if saved is not None else datetime.date.today().isoformat()
     clean_text = _clean_multiline(text, "Exemplar text")
-    if _has_entry_header_outside_fence(clean_text):
-        raise InvalidContentError(
-            "Exemplar text must not contain bare '## Exemplar:' or '## Edit:' headings outside code fences"
-        )
+    _validate_exemplar_fences(clean_text)
     _check_secrets(clean_label, clean_text)
 
     entry = VoiceEntry(

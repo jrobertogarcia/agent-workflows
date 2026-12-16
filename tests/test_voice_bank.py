@@ -199,6 +199,10 @@ class MalformedAndMissingHandlingTest(unittest.TestCase):
                 b"# Voice Bank: pr-handover\n\n## Edit: x\n"
                 b"<!-- saved: 2026-04-01 | source: edit -->\n\nBefore:\n> old\n\nAfter:\n> new\n\nstray\n"
             ),
+            "unclosed-fence": (
+                b"# Voice Bank: pr-handover\n\n## Exemplar: x\n"
+                b"<!-- saved: 2026-04-01 | source: calibration -->\n\n```python\nx = 1\n"
+            ),
             "invalid-utf8": b"\xff\xfe\xfd",
         }
         for name, raw_bytes in malformed_cases.items():
@@ -525,6 +529,29 @@ class CliContractTest(unittest.TestCase):
                 stdin="Valid text.",
             )
             self.assertEqual(multiline_label.returncode, 1)
+
+            unclosed_fence = _run_cli(
+                "save-exemplar",
+                "--profile",
+                "pr-handover",
+                "--label",
+                "unclosed",
+                "--voice-dir",
+                str(voice_dir),
+                stdin="Example:\n```python\nx = 1\n",
+            )
+            self.assertEqual(unclosed_fence.returncode, 1)
+            self.assertIn("unclosed", unclosed_fence.stderr.lower())
+            self.assertFalse((voice_dir / "pr-handover.md").exists())
+
+            with self.assertRaises(voice_bank.InvalidContentError):
+                voice_bank.save_exemplar(
+                    "pr-handover",
+                    "unclosed-tilde",
+                    "Example:\n~~~text\nstill open",
+                    saved="2026-04-01",
+                    voice_dir=voice_dir,
+                )
 
             missing_file = _run_cli(
                 "save-exemplar",
