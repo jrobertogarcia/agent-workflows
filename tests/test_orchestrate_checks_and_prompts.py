@@ -586,6 +586,46 @@ class TestNonBlockingHandoverAppender(unittest.TestCase):
             self.assertEqual(res["count"], 0)
             self.assertEqual(ho.read_text(encoding="utf-8"), original)
 
+    def test_extract_summaries_ignores_numbered_checklist_before_findings(self) -> None:
+        review_with_checklist = "\n".join(
+            [
+                "# Branch Review",
+                "",
+                "## Checklist Summary",
+                "#### 1) Context & Intent",
+                "- **2) Correctness & Edge Cases**: Checked.",
+                "",
+                "## Findings",
+                "### 1. Simplify helper signature",
+                "### 2. Minor docstring wording",
+                "",
+                "## Out of scope",
+                "### 1. Unrelated follow-up",
+                "",
+                "Finding 1: Suggestion New",
+                "Item 1: defer Tier: small settled",
+                "Finding 2: Nitpick carried",
+                "Item 2: defer Tier: small settled",
+            ]
+        )
+        findings = checks_mod.extract_non_blocking_findings(review_with_checklist)
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(findings[0]["summary"], "Simplify helper signature")
+        self.assertEqual(findings[1]["summary"], "Minor docstring wording")
+
+        # Without a findings section heading, explicit `Finding <n>` overrides bare numbered headings
+        review_no_section = "\n".join(
+            [
+                "#### 1) Context & Intent",
+                "### Finding 1: Prefer explicit finding heading",
+                "Finding 1: Suggestion New",
+                "Item 1: defer Tier: small settled",
+            ]
+        )
+        fallback_findings = checks_mod.extract_non_blocking_findings(review_no_section)
+        self.assertEqual(len(fallback_findings), 1)
+        self.assertEqual(fallback_findings[0]["summary"], "Prefer explicit finding heading")
+
 
 class TestStepPromptAssembler(unittest.TestCase):
     def test_all_active_steps_and_round_trip_tokens(self) -> None:

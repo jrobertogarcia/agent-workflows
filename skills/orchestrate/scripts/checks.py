@@ -64,11 +64,15 @@ _NONE_DEFINED_RE = re.compile(
 )
 _NON_BLOCKING_HEADING_RE = re.compile(r"^##\s+Non-blocking review notes\s*$")
 _H2_RE = re.compile(r"^##\s+")
+_FINDINGS_SECTION_RE = re.compile(
+    r"^##\s+(?:Review\s+)?(?:Findings|Issues|Review\s+Feedback)\b",
+    re.IGNORECASE,
+)
 _FINDING_BODY_HEADING_RE = re.compile(
-    r"^#{2,6}\s+(?:Finding\s+)?(\d+)[\).:\-\s]+(.+)$"
+    r"^#{2,6}\s+(Finding\s+)?(\d+)[\).:\-\s]+(.+)$"
 )
 _FINDING_BODY_LIST_RE = re.compile(
-    r"^(?:[-*]\s+)?(?:\*\*)?(?:Finding\s+)?(\d+)[\).:\]]\s*(.+)$"
+    r"^(?:[-*]\s+)?(?:\*\*)?(Finding\s+)?(\d+)[\).:\]]\s*(.+)$"
 )
 
 
@@ -560,21 +564,43 @@ def check_non_committing_post_step(
     return {"status": "OK", "head_sha": head_sha}
 
 
+def _extract_findings_section(lines: list[str]) -> list[str] | None:
+    start: int | None = None
+    for idx, line in enumerate(lines):
+        if _FINDINGS_SECTION_RE.match(line):
+            start = idx + 1
+            break
+    if start is None:
+        return None
+    section: list[str] = []
+    for line in lines[start:]:
+        if _H2_RE.match(line):
+            break
+        section.append(line)
+    return section
+
+
 def _extract_finding_summaries(lines: list[str]) -> dict[int, str]:
-    summaries: dict[int, str] = {}
-    for line in lines:
+    section = _extract_findings_section(lines)
+    prefer_explicit = section is None
+    scan_lines = lines if section is None else section
+
+    explicit: dict[int, str] = {}
+    bare: dict[int, str] = {}
+    for line in scan_lines:
         if _FINDING_RE.match(line) or _ITEM_TRIAGE_RE.match(line):
             continue
         m = _FINDING_BODY_HEADING_RE.match(line) or _FINDING_BODY_LIST_RE.match(line)
         if not m:
             continue
-        num = int(m.group(1))
-        if num in summaries:
+        is_explicit = bool(m.group(1))
+        num = int(m.group(2))
+        desc = m.group(3).strip().strip("*").strip()
+        if not desc:
             continue
-        desc = m.group(2).strip().strip("*").strip()
-        if desc:
-            summaries[num] = desc
-    return summaries
+        target = explicit if (prefer_explicit and is_explicit) else bare
+        target.setdefault(num, desc)
+    return {**bare, **explicit} if prefer_explicit else bare
 
 
 def extract_non_blocking_findings(review_text: str) -> list[dict[str, Any]]:
