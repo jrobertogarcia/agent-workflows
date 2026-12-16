@@ -23,15 +23,9 @@ import ctl  # noqa: E402
 
 KNOWN_REFS = {
     "boot",
-    "start",
-    "stacked",
     "dispatch",
-    "resolve",
-    "review-fix",
-    "feedback",
-    "release",
-    "comments",
-    "close-out",
+    "touchpoints",
+    "operations",
 }
 
 
@@ -124,7 +118,7 @@ class OrchestrateContractInvariantsTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIsNone(forbidden.search(text), f"3-open-layer limit reintroduced in {path.name}")
 
-    def test_dispatch_table_excludes_branch_and_release_and_enforces_a1_a2_contracts(self) -> None:
+    def test_dispatch_table_and_thin_prose_contracts(self) -> None:
         dispatch_text = (REFS_DIR / "dispatch.md").read_text(encoding="utf-8")
         table_rows: dict[str, str] = {}
         for line in dispatch_text.splitlines():
@@ -132,21 +126,37 @@ class OrchestrateContractInvariantsTests(unittest.TestCase):
             if m:
                 table_rows[m.group(1)] = line
 
-        self.assertNotIn("branch", table_rows)
-        self.assertNotIn("release", table_rows)
-        self.assertIn("A1", table_rows)
-        self.assertIn("A2", table_rows)
+        for excluded in ("branch", "release", "context", "A2", "A2f"):
+            self.assertNotIn(excluded, table_rows)
+        for required in ("plan", "story", "decompose", "resolve", "A1", "B", "draft", "inventory", "tickets"):
+            self.assertIn(required, table_rows)
 
-        # A1 contract parity: requirements.md and resolve.md passed alongside plan.md
+        # A1 contract parity: requirements.md, resolve.md, plan.md, and Goal/Out of Scope (no file-list locking)
         self.assertIn("requirements.md", table_rows["A1"])
         self.assertIn("resolve.md", table_rows["A1"])
+        self.assertIn("plan.md", table_rows["A1"])
+        self.assertIn("Goal", table_rows["A1"])
+        self.assertIn("Out of Scope", table_rows["A1"])
 
-        # A2 context hygiene: does not ingest reports/prev/
-        self.assertNotIn("reports/prev/", table_rows["A2"])
+        # Retired lifecycle artifacts/steps and unattended non-blocking fix passes stay removed
+        combined = "\n".join(p.read_text(encoding="utf-8") for p in _all_prose_files())
+        for forbidden in (
+            "ANALYSIS",
+            "context.md",
+            "gather-context",
+            "non-blocking selection",
+            "short fix: non-blocking:",
+            "Goal/Changes/listed files",
+            "Goal/Changes/files",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, combined)
+        self.assertIsNone(re.search(r"\bA2f?\b", combined), "Retired A2/A2f step referenced in orchestrate prose")
 
     def test_required_control_plane_commands_and_stops_documented(self) -> None:
         combined = "\n".join(p.read_text(encoding="utf-8") for p in _all_prose_files())
         for token in (
+            "next",
             "attend",
             "status",
             "archive",
@@ -163,11 +173,20 @@ class OrchestrateContractInvariantsTests(unittest.TestCase):
                 self.assertIn(token, combined)
 
         boot_text = (REFS_DIR / "boot.md").read_text(encoding="utf-8")
-        resolve_text = (REFS_DIR / "resolve.md").read_text(encoding="utf-8")
+        touchpoints_text = (REFS_DIR / "touchpoints.md").read_text(encoding="utf-8")
         self.assertIn("Not run:", boot_text)
         self.assertIn("FAIL-UNRELATED", boot_text)
         self.assertIn("vacuous resolve failure", boot_text)
-        self.assertIn("vacuous resolve failure", resolve_text)
+        self.assertIn("vacuous resolve failure", touchpoints_text)
+
+    def test_resolve_open_items_and_review_branch_contracts_updated(self) -> None:
+        resolve_skill = (ROOT / "skills" / "resolve-open-items" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("in-thread sequential research", resolve_skill)
+        self.assertIn("nested subagent fanout", resolve_skill)
+
+        review_skill = (ROOT / "skills" / "review-branch" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("lightweight read-only targeted verification commands", review_skill)
+        self.assertIn("leaving the working tree clean", review_skill)
 
     def test_claude_hook_template_is_valid_json_with_expected_hooks(self) -> None:
         hook_file = HOOKS_DIR / "claude-settings.json"
