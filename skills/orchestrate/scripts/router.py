@@ -839,6 +839,101 @@ def _finalize_fast_path_branch(
     )
 
 
+def _block_layer(
+    state_root: Path,
+    *,
+    stack_name: str,
+    branch: str,
+    state: dict[str, Any],
+    step_id: str,
+    reason: str,
+    roadblock_detail: str,
+    message: str,
+    verbs: list[str],
+    unattended: bool,
+    now: datetime | str | None,
+    **extra: Any,
+) -> dict[str, Any]:
+    b_dir = branch_dir(state_root, branch)
+    state = transition_state(state, "BLOCKED", now=now)
+    save_state(state_root, branch, state, now=now)
+    _append_roadblock(b_dir / "roadblocks.md", step_id, roadblock_detail, now=now)
+    return _blocked_action(
+        reason,
+        message=message,
+        verbs=verbs,
+        stack_name=stack_name,
+        branch=branch,
+        phase="BLOCKED",
+        unattended=unattended,
+        **extra,
+    )
+
+
+def _route_fix_feedback(
+    state_root: Path,
+    stack: dict[str, Any],
+    state: dict[str, Any],
+    *,
+    reply: str,
+    step_id: str,
+    source_path: Path,
+    allow_short: bool,
+    reset_retries: bool,
+    gate_2: bool | None,
+    worktree: str | Path,
+    repo_root: str | Path,
+    now: datetime | str | None,
+) -> dict[str, Any]:
+    branch = state["git_anchor"]["branch"]
+    b_dir = branch_dir(state_root, branch)
+    m_tier = _FIX_TIER_RE.match(reply)
+    m_nums = _FIX_NUMS_RE.match(reply)
+
+    if not allow_short or (m_tier and m_tier.group(1).lower() == "large"):
+        fb = m_tier.group(2).strip() if m_tier else reply
+        atomic_write_text(b_dir / "plan-feedback.md", fb + "\n")
+        state = transition_state(
+            state,
+            "PLANNING",
+            gate_2=gate_2,
+            reset_retries=reset_retries,
+            now=now,
+        )
+        save_state(state_root, branch, state, now=now)
+        return _dispatch_layer_plan(
+            state_root, stack, state, worktree=worktree, repo_root=repo_root, replan=True, now=now
+        )
+
+    selected: list[int] | None = None
+    details = reply
+    if m_nums:
+        selected = [int(x) for x in re.findall(r"\d+", m_nums.group(1))]
+        details = f"Address selected items: {selected}"
+    elif m_tier:
+        details = m_tier.group(2).strip()
+    source = source_path.read_text(encoding="utf-8") if source_path.is_file() else ""
+    _write_fix_input(
+        b_dir / "fix-input.md",
+        step_id=step_id,
+        source=source,
+        selected=selected,
+        details=details,
+    )
+    state = transition_state(
+        state,
+        "IMPLEMENTING",
+        pass_name="short",
+        gate_2=gate_2,
+        reset_retries=reset_retries,
+        now=now,
+    )
+    save_state(state_root, branch, state, now=now)
+    return _dispatch_committing_step(
+        state_root, stack, state, "A1f", worktree=worktree, repo_root=repo_root, now=now
+    )
+
+
 def _route_provisional(
     state_root: Path,
     prov_dir: Path,
@@ -1856,17 +1951,18 @@ def _route_planning(
                 human_reply=None,
                 now=now,
             )
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", active_step, "transient_retry_exhausted", now=now)
-        return _blocked_action(
-            "transient_retry_exhausted",
-            message=f"{active_step} failed transiently twice.",
-            verbs=["retry", "re-plan", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id=active_step,
+            reason="transient_retry_exhausted",
+            roadblock_detail="transient_retry_exhausted",
+            message=f"{active_step} failed transiently twice.",
+            verbs=["retry", "re-plan", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     _clear_transient(reports_dir, active_step)
@@ -1885,17 +1981,18 @@ def _route_planning(
                 human_reply=None,
                 now=now,
             )
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", active_step, f"stopped: {parsed.get('summary') or ''}", now=now)
-        return _blocked_action(
-            "worker_stopped",
-            message=f"{active_step} returned STOPPED.",
-            verbs=["retry", "re-plan", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id=active_step,
+            reason="worker_stopped",
+            roadblock_detail=f"stopped: {parsed.get('summary') or ''}",
+            message=f"{active_step} returned STOPPED.",
+            verbs=["retry", "re-plan", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     if active_step == "plan":
@@ -2287,33 +2384,35 @@ def _route_implementing(
             return _dispatch_committing_step(
                 state_root, stack, state, active_step, worktree=worktree, repo_root=repo_root, now=now
             )
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", active_step, "transient_retry_exhausted", now=now)
-        return _blocked_action(
-            "transient_retry_exhausted",
-            message=f"{active_step} failed transiently twice.",
-            verbs=["retry", "adopt", "re-plan", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id=active_step,
+            reason="transient_retry_exhausted",
+            roadblock_detail="transient_retry_exhausted",
+            message=f"{active_step} failed transiently twice.",
+            verbs=["retry", "adopt", "re-plan", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     _clear_transient(reports_dir, active_step)
 
     if parsed.get("stopped"):
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", active_step, f"stopped: {parsed.get('summary') or ''}", now=now)
-        return _blocked_action(
-            "worker_stopped",
-            message=f"{active_step} returned STOPPED: {parsed.get('summary') or ''}",
-            verbs=["retry", "adopt", "fix <direction>", "re-plan", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id=active_step,
+            reason="worker_stopped",
+            roadblock_detail=f"stopped: {parsed.get('summary') or ''}",
+            message=f"{active_step} returned STOPPED: {parsed.get('summary') or ''}",
+            verbs=["retry", "adopt", "fix <direction>", "re-plan", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     if parsed["result"] == "FAIL-IN-SCOPE":
@@ -2555,32 +2654,34 @@ def _route_auditing(
                 fix_base=fix_base,
                 now=now,
             )
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", "B", "transient_retry_exhausted", now=now)
-        return _blocked_action(
-            "transient_retry_exhausted",
-            message="B failed transiently twice.",
-            verbs=["retry", "adopt", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id="B",
+            reason="transient_retry_exhausted",
+            roadblock_detail="transient_retry_exhausted",
+            message="B failed transiently twice.",
+            verbs=["retry", "adopt", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     _clear_transient(reports_dir, "B")
     if parsed.get("stopped"):
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", "B", f"stopped: {parsed.get('summary') or ''}", now=now)
-        return _blocked_action(
-            "worker_stopped",
-            message=f"B returned STOPPED: {parsed.get('summary') or ''}",
-            verbs=["retry", "adopt", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id="B",
+            reason="worker_stopped",
+            roadblock_detail=f"stopped: {parsed.get('summary') or ''}",
+            message=f"B returned STOPPED: {parsed.get('summary') or ''}",
+            verbs=["retry", "adopt", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     verdict = parsed["result"]
@@ -3020,32 +3121,34 @@ def _handle_draft_reply(
             return _dispatch_draft(
                 state_root, stack, state, worktree=worktree, repo_root=repo_root, now=now
             )
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", "draft", "transient_retry_exhausted", now=now)
-        return _blocked_action(
-            "transient_retry_exhausted",
-            message="draft failed transiently twice.",
-            verbs=["retry", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id="draft",
+            reason="transient_retry_exhausted",
+            roadblock_detail="transient_retry_exhausted",
+            message="draft failed transiently twice.",
+            verbs=["retry", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     _clear_transient(reports_dir, "draft")
     if parsed.get("stopped"):
-        state = transition_state(state, "BLOCKED", now=now)
-        save_state(state_root, branch, state, now=now)
-        _append_roadblock(b_dir / "roadblocks.md", "draft", f"stopped: {parsed.get('summary') or ''}", now=now)
-        return _blocked_action(
-            "worker_stopped",
-            message=f"draft returned STOPPED: {parsed.get('summary') or ''}",
-            verbs=["retry", "abandon"],
+        return _block_layer(
+            state_root,
             stack_name=stack_name,
             branch=branch,
-            phase="BLOCKED",
+            state=state,
+            step_id="draft",
+            reason="worker_stopped",
+            roadblock_detail=f"stopped: {parsed.get('summary') or ''}",
+            message=f"draft returned STOPPED: {parsed.get('summary') or ''}",
+            verbs=["retry", "abandon"],
             unattended=unattended,
+            now=now,
         )
 
     if not draft_path.is_file():
@@ -3264,34 +3367,19 @@ def _route_waiting_release_approval(
             )
 
         if reply.lower() != "approve":
-            m_tier = _FIX_TIER_RE.match(reply)
-            m_nums = _FIX_NUMS_RE.match(reply)
-            if m_tier and m_tier.group(1).lower() == "large":
-                atomic_write_text(b_dir / "plan-feedback.md", m_tier.group(2).strip() + "\n")
-                state = transition_state(state, "PLANNING", gate_2=False, now=now)
-                save_state(state_root, branch, state, now=now)
-                return _dispatch_layer_plan(
-                    state_root, stack, state, worktree=worktree, repo_root=repo_root, replan=True, now=now
-                )
-            selected: list[int] | None = None
-            details = reply
-            if m_nums:
-                selected = [int(x) for x in re.findall(r"\d+", m_nums.group(1))]
-                details = f"Address selected items: {selected}"
-            elif m_tier:
-                details = m_tier.group(2).strip()
-            source = (b_dir / "review.md").read_text(encoding="utf-8") if (b_dir / "review.md").is_file() else ""
-            _write_fix_input(
-                b_dir / "fix-input.md",
+            return _route_fix_feedback(
+                state_root,
+                stack,
+                state,
+                reply=reply,
                 step_id="Gate 2",
-                source=source,
-                selected=selected,
-                details=details,
-            )
-            state = transition_state(state, "IMPLEMENTING", pass_name="short", gate_2=False, now=now)
-            save_state(state_root, branch, state, now=now)
-            return _dispatch_committing_step(
-                state_root, stack, state, "A1f", worktree=worktree, repo_root=repo_root, now=now
+                source_path=b_dir / "review.md",
+                allow_short=True,
+                reset_retries=False,
+                gate_2=False,
+                worktree=worktree,
+                repo_root=repo_root,
+                now=now,
             )
 
     has_unresolved_blocking = state["artifacts"].get("last_verdict") == "REQUEST CHANGES"
@@ -3715,44 +3803,20 @@ def _route_blocked(
         )
 
     # fix ...
-    m_tier = _FIX_TIER_RE.match(reply)
-    m_nums = _FIX_NUMS_RE.match(reply)
-    gate_1 = bool(state["gates"]["gate_1_plan_approved"])
-    if not gate_1 or (m_tier and m_tier.group(1).lower() == "large"):
-        fb = m_tier.group(2).strip() if m_tier else reply
-        atomic_write_text(b_dir / "plan-feedback.md", fb + "\n")
-        state = transition_state(state, "PLANNING", reset_retries=True, now=now)
-        save_state(state_root, branch, state, now=now)
-        return _dispatch_layer_plan(
-            state_root, stack, state, worktree=worktree, repo_root=repo_root, replan=True, now=now
-        )
-
-    selected: list[int] | None = None
-    details = reply
-    if m_nums:
-        selected = [int(x) for x in re.findall(r"\d+", m_nums.group(1))]
-        details = f"Address selected items: {selected}"
-    elif m_tier:
-        details = m_tier.group(2).strip()
     source_path = b_dir / "comments.md" if (b_dir / "comments.md").is_file() else (b_dir / "review.md")
-    source = source_path.read_text(encoding="utf-8") if source_path.is_file() else ""
-    _write_fix_input(
-        b_dir / "fix-input.md",
-        step_id="BLOCKED",
-        source=source,
-        selected=selected,
-        details=details,
-    )
-    state = transition_state(
+    return _route_fix_feedback(
+        state_root,
+        stack,
         state,
-        "IMPLEMENTING",
-        pass_name="short",
+        reply=reply,
+        step_id="BLOCKED",
+        source_path=source_path,
+        allow_short=bool(state["gates"]["gate_1_plan_approved"]),
         reset_retries=True,
+        gate_2=None,
+        worktree=worktree,
+        repo_root=repo_root,
         now=now,
-    )
-    save_state(state_root, branch, state, now=now)
-    return _dispatch_committing_step(
-        state_root, stack, state, "A1f", worktree=worktree, repo_root=repo_root, now=now
     )
 
 
@@ -4229,6 +4293,40 @@ def next_step(
         )
 
     # phase == "LAYERS"
+    return _route_layers(
+        root,
+        stack,
+        worktree=worktree,
+        repo_root=repo_root,
+        branch=branch,
+        step=step,
+        report_path=report_path,
+        worker_reply=worker_reply,
+        human_reply=eff_human,
+        release_result=release_result,
+        git=git,
+        gh=gh,
+        now=now,
+    )
+
+
+def _route_layers(
+    root: Path,
+    stack: dict[str, Any],
+    *,
+    worktree: str | Path,
+    repo_root: str | Path,
+    branch: str | None,
+    step: str | None,
+    report_path: str | Path | None,
+    worker_reply: str | None,
+    human_reply: str | None,
+    release_result: dict[str, Any] | None,
+    git: GitRunner,
+    gh: GhRunner,
+    now: datetime | str | None,
+) -> dict[str, Any]:
+    located_stack_name = stack["stack_name"]
     if release_result is not None:
         return _handle_release_result(
             root,
@@ -4242,8 +4340,8 @@ def next_step(
         )
 
     layers = stack.get("layers", [])
-    if eff_human:
-        m_reopen = _REOPEN_RE.match(eff_human.strip())
+    if human_reply:
+        m_reopen = _REOPEN_RE.match(human_reply.strip())
         if m_reopen:
             reopen_text = (m_reopen.group(1) or "").strip() or None
             target_idx: int | None = None
@@ -4330,7 +4428,7 @@ def next_step(
             state,
             worktree=worktree,
             repo_root=repo_root,
-            human_reply=eff_human,
+            human_reply=human_reply,
             now=now,
         )
     if l_phase == "IMPLEMENTING":
@@ -4368,7 +4466,7 @@ def next_step(
             step=step,
             report_path=report_path,
             worker_reply=worker_reply,
-            human_reply=eff_human,
+            human_reply=human_reply,
             git=git,
             now=now,
         )
@@ -4382,7 +4480,7 @@ def next_step(
             step=step,
             report_path=report_path,
             worker_reply=worker_reply,
-            human_reply=eff_human,
+            human_reply=human_reply,
             now=now,
         )
 
