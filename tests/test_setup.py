@@ -1643,10 +1643,9 @@ class RegistryDescriptionSyncTests(unittest.TestCase):
     def frontmatter_descriptions(self):
         fs = setup.FileSystemManager()
         descriptions = {}
-        for skill_dir in sorted((self.repo / "skills").iterdir()):
-            if skill_dir.is_dir():
-                metadata, _ = fs.load_frontmatter(skill_dir / "SKILL.md")
-                descriptions[skill_dir.name] = metadata.get("description")
+        for skill_md in sorted((self.repo / "skills").glob("*/SKILL.md")):
+            metadata, _ = fs.load_frontmatter(skill_md)
+            descriptions[skill_md.parent.name] = metadata.get("description")
         return descriptions
 
     def matched_descriptions(self, filename, pattern):
