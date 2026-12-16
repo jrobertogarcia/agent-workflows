@@ -375,6 +375,30 @@ def _is_abbreviation_end(text: str, dot_end: int) -> bool:
     return token in _ABBREVIATIONS
 
 
+def _line_for_offset(line_spans: list[tuple[int, int, int]], pos: int) -> int:
+    for start, end, line_no in line_spans:
+        if pos < end:
+            return line_no
+    return line_spans[-1][2]
+
+
+def _build_sentence(
+    joined: str,
+    seg_start: int,
+    seg_end: int,
+    line_spans: list[tuple[int, int, int]],
+) -> _Sentence | None:
+    while seg_start < seg_end and joined[seg_start].isspace():
+        seg_start += 1
+    fragment = joined[seg_start:seg_end].strip()
+    if not fragment:
+        return None
+    word_count = len(_WORD_RE.findall(fragment))
+    if word_count == 0:
+        return None
+    return _Sentence(_line_for_offset(line_spans, seg_start), fragment, word_count)
+
+
 def _segment_block(lines: list[_ParsedLine]) -> list[_Sentence]:
     """Segment a contiguous block of lines into sentences with 1-based start lines."""
     if not lines:
@@ -393,13 +417,6 @@ def _segment_block(lines: list[_ParsedLine]) -> list[_Sentence]:
         line_spans.append((start, offset, item.line_no))
 
     joined = "".join(pieces)
-
-    def _line_for_offset(pos: int) -> int:
-        for start, end, line_no in line_spans:
-            if pos < end:
-                return line_no
-        return line_spans[-1][2]
-
     sentences: list[_Sentence] = []
     seg_start = 0
 
@@ -407,31 +424,17 @@ def _segment_block(lines: list[_ParsedLine]) -> list[_Sentence]:
         end_pos = match.end()
         if joined[match.start()] == "." and _is_abbreviation_end(joined, match.start() + 1):
             continue
-        _append_sentence(sentences, joined, seg_start, end_pos, _line_for_offset)
+        sent = _build_sentence(joined, seg_start, end_pos, line_spans)
+        if sent is not None:
+            sentences.append(sent)
         seg_start = end_pos
 
     if seg_start < len(joined):
-        _append_sentence(sentences, joined, seg_start, len(joined), _line_for_offset)
+        sent = _build_sentence(joined, seg_start, len(joined), line_spans)
+        if sent is not None:
+            sentences.append(sent)
 
     return sentences
-
-
-def _append_sentence(
-    sentences: list[_Sentence],
-    joined: str,
-    seg_start: int,
-    seg_end: int,
-    line_for_offset,
-) -> None:
-    while seg_start < seg_end and joined[seg_start].isspace():
-        seg_start += 1
-    fragment = joined[seg_start:seg_end].strip()
-    if not fragment:
-        return
-    word_count = len(_WORD_RE.findall(fragment))
-    if word_count == 0:
-        return
-    sentences.append(_Sentence(line_for_offset(seg_start), fragment, word_count))
 
 
 def _check_sentence_length(sentences: list[_Sentence], cfg: ProfileConfig) -> list[Finding]:
@@ -609,6 +612,26 @@ def _normalize_repo_candidate(raw: str, *, require_path_shape: bool) -> str | No
     return cand
 
 
+def _extract_repo_candidates(raw: str) -> list[str]:
+    seen: set[str] = set()
+    candidates: list[str] = []
+
+    stripped_code, code_spans = _scan_inline_code(raw)
+    for span in code_spans:
+        cand = _normalize_repo_candidate(span, require_path_shape=True)
+        if cand and cand not in seen:
+            seen.add(cand)
+            candidates.append(cand)
+
+    for match in _MD_LINK_RE.finditer(stripped_code):
+        cand = _normalize_repo_candidate(match.group(2), require_path_shape=False)
+        if cand and cand not in seen:
+            seen.add(cand)
+            candidates.append(cand)
+
+    return candidates
+
+
 def _check_repo_paths(parsed_lines: list[_ParsedLine], repo: Path) -> list[Finding]:
     repo_root = repo.resolve()
     findings: list[Finding] = []
@@ -617,23 +640,7 @@ def _check_repo_paths(parsed_lines: list[_ParsedLine], repo: Path) -> list[Findi
         if item.kind == "code":
             continue
 
-        seen: set[str] = set()
-        candidates: list[str] = []
-
-        stripped_code, code_spans = _scan_inline_code(item.raw)
-        for span in code_spans:
-            cand = _normalize_repo_candidate(span, require_path_shape=True)
-            if cand and cand not in seen:
-                seen.add(cand)
-                candidates.append(cand)
-
-        for match in _MD_LINK_RE.finditer(stripped_code):
-            cand = _normalize_repo_candidate(match.group(2), require_path_shape=False)
-            if cand and cand not in seen:
-                seen.add(cand)
-                candidates.append(cand)
-
-        for cand in candidates:
+        for cand in _extract_repo_candidates(item.raw):
             try:
                 resolved = (repo_root / cand).resolve()
             except OSError:
