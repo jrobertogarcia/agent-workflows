@@ -656,9 +656,7 @@ class GlobalInstallTests(SetupTestCase):
         self.assertTrue((installed_skill / "SKILL.md").is_file())
         for script_name in ("lint_prose.py", "voice_bank.py"):
             with self.subTest(script=script_name):
-                script_path = installed_skill / "scripts" / script_name
-                self.assertTrue(script_path.is_file())
-                self.assertTrue(script_path.resolve().is_file())
+                self.assertTrue((installed_skill / "scripts" / script_name).is_file())
 
 
 class AgentInstallTests(SetupTestCase):
