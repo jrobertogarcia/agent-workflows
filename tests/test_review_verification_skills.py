@@ -207,11 +207,8 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
         for skill_name in ("create-pr", "review-pr"):
             for script_name in ("lint_prose.py", "voice_bank.py"):
                 with self.subTest(skill=skill_name, script=script_name):
-                    resolved = (
-                        skills_target / skill_name / ".." / "write-prose" / "scripts" / script_name
-                    ).resolve()
-                    expected = (SKILLS_DIR / "write-prose" / "scripts" / script_name).resolve()
-                    self.assertTrue(resolved.is_file())
+                    resolved = skills_target / skill_name / ".." / "write-prose" / "scripts" / script_name
+                    expected = SKILLS_DIR / "write-prose" / "scripts" / script_name
                     self.assertEqual(
                         resolved.read_text(encoding="utf-8"),
                         expected.read_text(encoding="utf-8"),
