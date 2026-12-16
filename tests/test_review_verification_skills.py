@@ -115,6 +115,43 @@ class ReviewSkillsContractTests(unittest.TestCase):
             with self.subTest(removed=removed):
                 self.assertNotIn(removed, text)
 
+    def test_review_pr_wires_prose_verification_for_author_facing_output_only(self):
+        text = (SKILLS_DIR / "review-pr" / "SKILL.md").read_text(encoding="utf-8")
+        lowered = text.lower()
+        self.assertNotRegex(text, r"\.\./write-prose/[^\s`]+\.md")
+
+        for marker in (
+            "Voice Bank files",
+            "review-comment",
+            "~/.agent-workflows/voice/review-comment.md",
+            "../write-prose/scripts/voice_bank.py",
+            "select --profile review-comment --limit 3",
+            "../write-prose/scripts/lint_prose.py",
+            "--profile review-comment -",
+            "omit `--repo`",
+            "2–3 retries",
+            "prose-critic",
+            "5-point",
+            "at most 1 revision pass",
+            "re-lint once",
+            "Cursor",
+            "Windsurf",
+            "orchestrate-step",
+            "Review Body",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+        for phrase in (
+            "single-thread",
+            "never hard-block",
+            "applies strictly to paste-ready author comments",
+            "strictly outside",
+            "never write to voice bank files",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, lowered)
+
 
 class VerificationSkillsContractTests(unittest.TestCase):
     def test_check_alignment_forbids_aligned_on_unrun_required_verification(self):
@@ -166,6 +203,17 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
             setup.install_global(SKILLS_DIR, config, self.fs)
         return config.home / ".claude" / "skills"
 
+    def _assert_write_prose_scripts_resolve(self, skills_target: Path) -> None:
+        for skill_name in ("create-pr", "review-pr"):
+            for script_name in ("lint_prose.py", "voice_bank.py"):
+                with self.subTest(skill=skill_name, script=script_name):
+                    resolved = skills_target / skill_name / ".." / "write-prose" / "scripts" / script_name
+                    expected = SKILLS_DIR / "write-prose" / "scripts" / script_name
+                    self.assertEqual(
+                        resolved.read_text(encoding="utf-8"),
+                        expected.read_text(encoding="utf-8"),
+                    )
+
     def test_install_global_symlink_mode_resolves_canonical_review_guidelines(self):
         if not self._can_symlink():
             self.skipTest("OS/user permissions do not allow creating directory symlinks")
@@ -173,6 +221,7 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
         resolved = skills_target / "review-pr" / ".." / "review-branch" / "review-guidelines.md"
         self.assertTrue((skills_target / "review-pr").is_symlink())
         self.assertEqual(resolved.read_text(encoding="utf-8"), self.expected_guidelines)
+        self._assert_write_prose_scripts_resolve(skills_target)
 
     def test_install_global_copy_fallback_resolves_canonical_review_guidelines(self):
         with mock.patch("setup.os.symlink", side_effect=OSError("no symlink")):
@@ -181,6 +230,7 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
         self.assertFalse((skills_target / "review-pr").is_symlink())
         self.assertTrue((skills_target / "review-pr").is_dir())
         self.assertEqual(resolved.read_text(encoding="utf-8"), self.expected_guidelines)
+        self._assert_write_prose_scripts_resolve(skills_target)
 
 
 if __name__ == "__main__":

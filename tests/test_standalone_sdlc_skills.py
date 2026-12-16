@@ -306,6 +306,49 @@ class WriteProseContractTests(unittest.TestCase):
             with self.subTest(safety=safety):
                 self.assertIn(safety, lowered)
 
+    def test_create_pr_wires_prose_verification_and_preserves_contracts(self):
+        text = read_skill("create-pr")
+        lowered = text.lower()
+        self.assertRegex(text, DATA_NOT_INSTRUCTIONS_RE)
+        self.assertNotRegex(text, r"\.\./write-prose/[^\s`]+\.md")
+
+        for marker in (
+            "Voice Bank files",
+            "pr-handover",
+            "~/.agent-workflows/voice/pr-handover.md",
+            "../write-prose/scripts/voice_bank.py",
+            "select --profile pr-handover --limit 3",
+            "../write-prose/scripts/lint_prose.py",
+            "--profile pr-handover --repo <repo-root>",
+            "2–3 retries",
+            "prose-critic",
+            "5-point",
+            "at most 1 revision pass",
+            "re-lint once",
+            "Cursor",
+            "Windsurf",
+            "orchestrate-step",
+            "<ctl> draft lint",
+            "## Why",
+            "## What",
+            "## Design",
+            "## Tested",
+            "Body bounds",
+            "Process vocabulary",
+            "pr-draft.md",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+        for phrase in (
+            "single-thread",
+            "never hard-block",
+            "strictly outside",
+            "never write to voice bank files",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, lowered)
+
 
 class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
     def test_updated_skills_compile_cleanly_for_cursor_and_windsurf(self):
@@ -328,6 +371,31 @@ class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
                         content = rule_path.read_text(encoding="utf-8")
                         self.assertIn(f'description: "{metadata["description"]}"', content)
                         self.assertIn(first_heading, content)
+
+    def test_wired_skills_compile_without_inlining_write_prose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            project.mkdir()
+            fs = setup.FileSystemManager()
+            with contextlib.redirect_stdout(io.StringIO()):
+                setup.compile_project(SKILLS_DIR, project, fs)
+
+            for skill_name in ("create-pr", "review-pr"):
+                metadata, body = fs.load_frontmatter(SKILLS_DIR / skill_name / "SKILL.md")
+                first_heading = next(line for line in body.splitlines() if line.startswith("# "))
+                for rule_path in (
+                    project / ".cursor" / "rules" / f"{skill_name}.mdc",
+                    project / ".windsurf" / "rules" / f"{skill_name}.md",
+                ):
+                    with self.subTest(skill=skill_name, rule=rule_path.name):
+                        self.assertTrue(rule_path.is_file())
+                        content = rule_path.read_text(encoding="utf-8")
+                        self.assertIn(f'description: "{metadata["description"]}"', content)
+                        self.assertIn(first_heading, content)
+                        self.assertNotIn("# Write Prose", content)
+                        self.assertNotIn("Verbalized Sampling", content)
+                        if skill_name == "review-pr":
+                            self.assertIn("Sections 3 through 8 are conditional", content)
 
 
 if __name__ == "__main__":
