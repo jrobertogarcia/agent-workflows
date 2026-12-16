@@ -158,8 +158,9 @@ class SchemaMigrationAndTransitionsTests(unittest.TestCase):
             ("A1-fix", "fix"),
             ("A1f", "short"),
             ("A2f", "short"),
-            ("A5", "validate"),
-            (None, "validate"),
+            ("A2", "verify"),
+            ("A5", "verify"),
+            (None, "verify"),
         ]
         for pending_step, expected_pass in cases:
             with self.subTest(pending_step=pending_step):
@@ -194,6 +195,66 @@ class SchemaMigrationAndTransitionsTests(unittest.TestCase):
                 self.assertEqual(migrated["loop_counters"], {"plan_redispatch_count": 0})
                 for old_key in state_mod.LEGACY_STATE_KEYS:
                     self.assertNotIn(old_key, migrated)
+
+    def test_migrate_validate_pass_and_analysis_phase_idempotent_and_disk_roundtrip(self) -> None:
+        legacy_state = state_mod.new_state("r", "feat/a", "main", SHA_A, SHA_A, phase="IMPLEMENTING")
+        legacy_state["lifecycle"]["pass"] = "validate"
+        with self.assertRaises(state_mod.SchemaError):
+            state_mod.validate_state(legacy_state)
+
+        migrated_state = state_mod.migrate_state(legacy_state)
+        self.assertEqual(migrated_state["schema_version"], 1)
+        self.assertEqual(migrated_state["lifecycle"]["pass"], "verify")
+        state_mod.validate_state(migrated_state)
+        self.assertEqual(state_mod.migrate_state(migrated_state), migrated_state)
+
+        legacy_stack = {
+            "schema_version": 1,
+            "stack_name": "demo",
+            "trunk": "main",
+            "phase": "ANALYSIS",
+            "blocked": None,
+            "active_layer_index": None,
+            "layers": [],
+            "updated_at": "2026-01-01T00:00:00Z",
+        }
+        with self.assertRaises(state_mod.SchemaError):
+            state_mod.validate_stack(legacy_stack)
+
+        migrated_stack = state_mod.migrate_stack(legacy_stack)
+        self.assertEqual(migrated_stack["schema_version"], 1)
+        self.assertEqual(migrated_stack["phase"], "STACK_DECOMPOSITION")
+        self.assertEqual(migrated_stack["budgets"]["max_dispatches_per_layer"], 12)
+        self.assertEqual(migrated_stack["budgets"]["max_dispatches_per_run"], 30)
+        self.assertEqual(migrated_stack["budgets"]["max_wall_clock_minutes"], 90)
+        state_mod.validate_stack(migrated_stack)
+        self.assertEqual(state_mod.migrate_stack(migrated_stack), migrated_stack)
+
+        # Unsupported schema_version still raises SchemaError
+        with self.assertRaises(state_mod.SchemaError):
+            state_mod.migrate_state({**legacy_state, "schema_version": 2})
+        with self.assertRaises(state_mod.SchemaError):
+            state_mod.migrate_stack({**legacy_stack, "schema_version": 2})
+
+        # Disk round-trip via load_*/save_*
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stack_path = paths_mod.stack_dir(root, "demo") / "stack.json"
+            paths_mod.atomic_write_json(stack_path, legacy_stack)
+            loaded_stack = state_mod.load_stack(root, "demo")
+            self.assertEqual(loaded_stack["phase"], "STACK_DECOMPOSITION")
+            state_mod.save_stack(root, "demo", legacy_stack, now="2026-01-02T00:00:00Z")
+            persisted_stack = json.loads(stack_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted_stack["phase"], "STACK_DECOMPOSITION")
+            self.assertEqual(persisted_stack["budgets"]["max_dispatches_per_layer"], 12)
+
+            state_path = paths_mod.branch_dir(root, "feat/a") / "state.json"
+            paths_mod.atomic_write_json(state_path, legacy_state)
+            loaded_state = state_mod.load_state(root, "feat/a")
+            self.assertEqual(loaded_state["lifecycle"]["pass"], "verify")
+            state_mod.save_state(root, "feat/a", legacy_state, now="2026-01-02T00:00:00Z")
+            persisted_state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted_state["lifecycle"]["pass"], "verify")
 
     def test_schema_validation_rejects_invalid_fields(self) -> None:
         st = state_mod.new_state("r", "feat/a", "main", SHA_A, SHA_A)
@@ -550,7 +611,34 @@ class NearMissTests(unittest.TestCase):
             "\n\nBuild feature X\nunattended\n\nMore details",
         ]:
             with self.subTest(text=text):
-                self.assertEqual(nearmiss_mod.detect_unattended(text)["status"], "opt_in")
+                res = nearmiss_mod.detect_unattended(text)
+                self.assertEqual(res["status"], "opt_in")
+                self.assertTrue(res["unattended"])
+                self.assertIsNone(res["escalation"])
+
+    def test_escalation_opt_in_and_precedence(self) -> None:
+        cases = [
+            ("/orchestrate stacked build feature X", False, "stacked", "command_opt_in"),
+            ("$orchestrate FULL build feature X", False, "full", "command_opt_in"),
+            ("plugin:orchestrate unattended stacked build X", True, "stacked", "command_opt_in"),
+            ("/orchestrate stacked unattended build X", True, "stacked", "command_opt_in"),
+            ("/orchestrate unattended full build X", True, "full", "command_opt_in"),
+            ("/orchestrate full stacked build X", False, "full", "command_opt_in"),
+            ("/orchestrate stacked full build X", False, "full", "command_opt_in"),
+            ("stacked\nBuild feature X", False, "stacked", "standalone_first_paragraph"),
+            ("full\nBuild feature X", False, "full", "standalone_first_paragraph"),
+            ("unattended\nstacked\nBuild feature X", True, "stacked", "standalone_first_paragraph"),
+            ("unattended full\nBuild feature X", True, "full", "standalone_first_paragraph"),
+            ("stacked\nfull\nBuild feature X", False, "full", "standalone_first_paragraph"),
+        ]
+        for text, expected_unattended, expected_escalation, expected_reason in cases:
+            with self.subTest(text=text):
+                res = nearmiss_mod.detect_unattended(text)
+                self.assertEqual(res["unattended"], expected_unattended)
+                self.assertEqual(res["status"], "opt_in" if expected_unattended else "none")
+                self.assertEqual(res["escalation"], expected_escalation)
+                self.assertEqual(res["escalation_reason"], expected_reason)
+                self.assertIsNotNone(res["escalation_matched_line"])
 
     def test_near_miss_cases(self) -> None:
         for text in [
@@ -562,7 +650,10 @@ class NearMissTests(unittest.TestCase):
             "First paragraph.\n\nunattended in second paragraph\n\n## Answers\nYes",
         ]:
             with self.subTest(text=text):
-                self.assertEqual(nearmiss_mod.detect_unattended(text)["status"], "near_miss")
+                res = nearmiss_mod.detect_unattended(text)
+                self.assertEqual(res["status"], "near_miss")
+                self.assertFalse(res["unattended"])
+                self.assertIsNone(res["escalation"])
 
     def test_false_positive_immunity(self) -> None:
         for text in [
@@ -571,9 +662,16 @@ class NearMissTests(unittest.TestCase):
             "Users can attend and mark attended sessions.",
             "Keep unattached volumes and unattainable goals out of unnatural prose.",
             "Normal requirement.\n\n## Answers\nunattended\n",
+            "Build a full stacked pipeline for analytics.",
+            "/orchestrate build a full stack of widgets",
+            "First paragraph.\n\nstacked\n\n## Answers\nYes",
+            "Normal requirement.\n\n## Answers\nfull\n",
         ]:
             with self.subTest(text=text):
-                self.assertEqual(nearmiss_mod.detect_unattended(text)["status"], "none")
+                res = nearmiss_mod.detect_unattended(text)
+                self.assertEqual(res["status"], "none")
+                self.assertFalse(res["unattended"])
+                self.assertIsNone(res["escalation"])
 
 
 class BootLocateReconcileDriftTests(unittest.TestCase):
@@ -861,6 +959,54 @@ class BootLocateReconcileDriftTests(unittest.TestCase):
                     False,
                 )
 
+    def test_verify_resume_mapping_legacy_drift_and_normalize_step_id(self) -> None:
+        self.assertEqual(boot_mod.PASS_TO_STEP["verify"], "A1-verify")
+        self.assertEqual(boot_mod.normalize_step_id("A2"), "A1-verify")
+        self.assertEqual(boot_mod.normalize_step_id("A2f"), "A1f")
+        self.assertEqual(boot_mod.normalize_step_id("A1"), "A1")
+        self.assertEqual(boot_mod.normalize_step_id("B"), "B")
+        self.assertIsNone(boot_mod.normalize_step_id(None))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "state"
+            repo = Path(td) / "repo"
+            base_sha = _init_temp_git_repo(repo)
+            _git(repo, "checkout", "-b", "feat/legacy")
+
+            stk = state_mod.new_stack(
+                "demo",
+                "main",
+                phase="LAYERS",
+                active_layer_index=0,
+                layers=[{"index": 0, "branch": "feat/legacy", "scope": "s", "pr": None, "status": "ACTIVE"}],
+            )
+            state_mod.save_stack(root, "demo", stk)
+
+            # Persisted legacy pass="validate" resumes as verify -> A1-verify
+            legacy_validate = state_mod.new_state("repo", "feat/legacy", "main", base_sha, base_sha)
+            legacy_validate["gates"]["gate_1_plan_approved"] = True
+            legacy_validate["lifecycle"]["phase"] = "IMPLEMENTING"
+            legacy_validate["lifecycle"]["pass"] = "validate"
+            paths_mod.atomic_write_json(paths_mod.branch_dir(root, "feat/legacy") / "state.json", legacy_validate)
+
+            res_verify = boot_mod.drift_check(root, "demo", worktree=repo)
+            self.assertEqual(res_verify["status"], "OK")
+            self.assertEqual(res_verify["resume_pass"], "verify")
+            self.assertEqual(res_verify["resume_step"], "A1-verify")
+
+            # Persisted legacy pending_step="A2f" (no pass) resumes as short -> A1f
+            legacy_a2f = state_mod.new_state("repo", "feat/legacy", "main", base_sha, base_sha)
+            legacy_a2f["gates"]["gate_1_plan_approved"] = True
+            legacy_a2f["lifecycle"]["phase"] = "IMPLEMENTING"
+            legacy_a2f["lifecycle"].pop("pass")
+            legacy_a2f["pending_step"] = "A2f"
+            paths_mod.atomic_write_json(paths_mod.branch_dir(root, "feat/legacy") / "state.json", legacy_a2f)
+
+            res_short = boot_mod.drift_check(root, "demo", worktree=repo)
+            self.assertEqual(res_short["status"], "OK")
+            self.assertEqual(res_short["resume_pass"], "short")
+            self.assertEqual(res_short["resume_step"], "A1f")
+
 
 class ArchiveAndStatusTests(unittest.TestCase):
     def test_archive_moves_stack_and_branches_prunes_parents_and_handles_collisions(self) -> None:
@@ -940,18 +1086,29 @@ class CLISubprocessSmokeTests(unittest.TestCase):
             cwd.mkdir()
             s_root = Path(td) / "state-root"
 
-            # stack init
+            # stack init defaults to STACK_DECOMPOSITION; retired --phase ANALYSIS rejected
+            r_bad_phase = self._run_ctl(
+                cwd, s_root, "stack", "init", "--stack", "bad", "--trunk", "main", "--phase", "ANALYSIS"
+            )
+            self.assertNotEqual(r_bad_phase.returncode, 0)
             r = self._run_ctl(cwd, s_root, "stack", "init", "--stack", "demo", "--trunk", "main", "--unattended")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(json.loads(r.stdout)["stack"]["stack_name"], "demo")
+            init_stack = json.loads(r.stdout)["stack"]
+            self.assertEqual(init_stack["stack_name"], "demo")
+            self.assertEqual(init_stack["phase"], "STACK_DECOMPOSITION")
 
-            # state init
+            # state init; retired --pass validate rejected
             r = self._run_ctl(
                 cwd, s_root, "state", "init",
                 "--branch", "feat/a", "--repo", "r", "--target", "main",
                 "--base-sha", SHA_A, "--tip-sha", SHA_A,
             )
             self.assertEqual(r.returncode, 0, r.stderr)
+            r_bad_pass = self._run_ctl(
+                cwd, s_root, "state", "transition",
+                "--branch", "feat/a", "--to", "IMPLEMENTING", "--pass", "validate", "--gate-1", "true",
+            )
+            self.assertNotEqual(r_bad_pass.returncode, 0)
 
             # Invalid transition (gate_1=False -> IMPLEMENTING) exits 1 and leaves disk unchanged
             r_bad = self._run_ctl(
@@ -986,10 +1143,17 @@ class CLISubprocessSmokeTests(unittest.TestCase):
             self.assertEqual(r_att.returncode, 0, r_att.stderr)
             self.assertTrue(json.loads(r_att.stdout)["changed"])
 
-            # near-miss
+            # near-miss emits escalation alongside unattended status
             r_nm = self._run_ctl(cwd, s_root, "near-miss", "--text", "Build X unatended")
             self.assertEqual(r_nm.returncode, 0, r_nm.stderr)
-            self.assertEqual(json.loads(r_nm.stdout)["status"], "near_miss")
+            nm_payload = json.loads(r_nm.stdout)
+            self.assertEqual(nm_payload["status"], "near_miss")
+            self.assertIsNone(nm_payload["escalation"])
+            r_esc = self._run_ctl(cwd, s_root, "near-miss", "--text", "/orchestrate unattended full build X")
+            self.assertEqual(r_esc.returncode, 0, r_esc.stderr)
+            esc_payload = json.loads(r_esc.stdout)
+            self.assertEqual(esc_payload["status"], "opt_in")
+            self.assertEqual(esc_payload["escalation"], "full")
 
             # status (text and json)
             r_st_txt = self._run_ctl(cwd, s_root, "status")

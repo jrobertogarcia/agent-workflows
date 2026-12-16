@@ -601,7 +601,7 @@ class OrchestrateReplayTests(unittest.TestCase):
         fx.ctl(
             [
                 "stack", "init", "--stack", stack, "--trunk", "main",
-                "--git-common-dir", fx.git_common_dir(), "--phase", "ANALYSIS", "--unattended",
+                "--git-common-dir", fx.git_common_dir(), "--phase", "STACK_DECOMPOSITION", "--unattended",
             ],
             now=t0,
             expected_rc=0,
@@ -689,14 +689,14 @@ class OrchestrateReplayTests(unittest.TestCase):
         self.assertIn("Not run:", (fx.state_root / branch / "roadblocks.md").read_text(encoding="utf-8"))
 
         # Contrast 1: verified FAIL-UNRELATED (no Not run:) passes to AUDITING in unattended mode
-        fx.ctl(["state", "transition", "--branch", branch, "--to", "IMPLEMENTING", "--pass", "validate"], now=t0, expected_rc=0)
+        fx.ctl(["state", "transition", "--branch", branch, "--to", "IMPLEMENTING", "--pass", "verify"], now=t0, expected_rc=0)
         verified_report = "Summary: flake reproduced at base_sha\nResult: FAIL-UNRELATED\n"
         out2 = _evaluate_a2_result(fx, stack_name=stack, branch=branch, a2_report_text=verified_report, ts=t0)
         self.assertEqual(out2, "AUDITING")
 
         # Contrast 2: after `ctl.py attend`, even FAIL-UNRELATED with Not run: passes to AUDITING
         fx.ctl(["attend", "--stack", stack], now=t0, expected_rc=0)
-        fx.ctl(["state", "transition", "--branch", branch, "--to", "IMPLEMENTING", "--pass", "validate"], now=t0, expected_rc=0)
+        fx.ctl(["state", "transition", "--branch", branch, "--to", "IMPLEMENTING", "--pass", "verify"], now=t0, expected_rc=0)
         out3 = _evaluate_a2_result(fx, stack_name=stack, branch=branch, a2_report_text=unverified_report, ts=t0)
         self.assertEqual(out3, "AUDITING")
 
@@ -993,6 +993,111 @@ class OrchestrateReplayTests(unittest.TestCase):
             with self.subTest(case="benign", word=benign_word):
                 _, res = fx.ctl(["near-miss", "--text", f"Please pay {benign_word} to this"], expected_rc=0)
                 self.assertEqual(res["status"], "none")
+                self.assertIsNone(res["escalation"])
+
+        for esc_text, exp_unattended, exp_escalation in (
+            ("/orchestrate stacked\nDo work", False, "stacked"),
+            ("/orchestrate unattended full\nDo work", True, "full"),
+            ("stacked\nDo work", False, "stacked"),
+            ("unattended\nfull\nDo work", True, "full"),
+        ):
+            with self.subTest(case="escalation", text=esc_text):
+                _, res = fx.ctl(["near-miss", "--text", esc_text], expected_rc=0)
+                self.assertEqual(res["unattended"], exp_unattended)
+                self.assertEqual(res["escalation"], exp_escalation)
+
+        for prose_text in (
+            "/orchestrate build a full stacked pipeline",
+            "Implement full stacked support.\n\n## Answers\nfull\n",
+        ):
+            with self.subTest(case="escalation_prose", text=prose_text):
+                _, res = fx.ctl(["near-miss", "--text", prose_text], expected_rc=0)
+                self.assertEqual(res["status"], "none")
+                self.assertIsNone(res["escalation"])
+
+    # 11. Legacy v1 stack/state auto-migration end-to-end replay
+    def test_legacy_v1_stack_and_state_auto_migration_replay(self) -> None:
+        fx = self.fx
+        stack = "replay-legacy-v1"
+        branch = "feat/replay-legacy-v1"
+        t0 = "2026-04-01T10:00:00Z"
+
+        _, br = fx.ctl(["branch", "create", "--branch", branch, "--trunk", "main"], now=t0, expected_rc=0)
+        base_sha = br["base_sha"]
+
+        # Write legacy v1 stack.json (phase: ANALYSIS, no budgets) directly to disk
+        stack_file = fx.state_root / "stacks" / stack / "stack.json"
+        stack_file.parent.mkdir(parents=True, exist_ok=True)
+        stack_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "stack_name": stack,
+                    "trunk": "main",
+                    "git_common_dir": fx.git_common_dir(),
+                    "phase": "ANALYSIS",
+                    "blocked": None,
+                    "active_layer_index": 0,
+                    "layers": [
+                        {"index": 0, "branch": branch, "scope": "legacy", "pr": None, "status": "ACTIVE"}
+                    ],
+                    "updated_at": t0,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        _, stk_read = fx.ctl(["stack", "read", "--stack", stack], now=t0, expected_rc=0)
+        self.assertEqual(stk_read["stack"]["phase"], "STACK_DECOMPOSITION")
+        self.assertEqual(stk_read["stack"]["budgets"]["max_dispatches_per_layer"], 12)
+        self.assertEqual(stk_read["stack"]["budgets"]["max_dispatches_per_run"], 30)
+        self.assertEqual(stk_read["stack"]["budgets"]["max_wall_clock_minutes"], 90)
+
+        # Write legacy state.json with pass="validate" directly to disk
+        state_file = fx.state_root / branch / "state.json"
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        legacy_validate = {
+            "schema_version": 1,
+            "git_anchor": {
+                "repo": "work",
+                "branch": branch,
+                "target_branch": "main",
+                "base_sha": base_sha,
+                "branch_tip_sha": base_sha,
+            },
+            "lifecycle": {"phase": "IMPLEMENTING", "pass": "validate", "blocked_from": None},
+            "gates": {"gate_1_plan_approved": True, "gate_2_release_approved": False},
+            "retries": {"count": 0, "max_allowed": 3},
+            "artifacts": {
+                "plan_file": "plan.md",
+                "handover_file": "handover.md",
+                "roadblocks_file": "roadblocks.md",
+                "last_verdict": None,
+                "approved_sha": None,
+            },
+            "updated_at": t0,
+        }
+        state_file.write_text(json.dumps(legacy_validate), encoding="utf-8")
+
+        _, drift_verify = fx.ctl(["boot", "drift", "--stack", stack], now=t0, expected_rc=0)
+        self.assertEqual(drift_verify["status"], "OK")
+        self.assertEqual(drift_verify["resume_pass"], "verify")
+        self.assertEqual(drift_verify["resume_step"], "A1-verify")
+
+        _, st_mig = fx.ctl(["state", "migrate", "--branch", branch], now=t0, expected_rc=0)
+        self.assertEqual(st_mig["state"]["lifecycle"]["pass"], "verify")
+        self.assertEqual(json.loads(state_file.read_text(encoding="utf-8"))["lifecycle"]["pass"], "verify")
+
+        # Write legacy state.json with pending_step="A2f" (no pass) and verify short -> A1f
+        legacy_a2f = dict(legacy_validate)
+        legacy_a2f["lifecycle"] = {"phase": "IMPLEMENTING", "blocked_from": None}
+        legacy_a2f["pending_step"] = "A2f"
+        state_file.write_text(json.dumps(legacy_a2f), encoding="utf-8")
+
+        _, drift_short = fx.ctl(["boot", "drift", "--stack", stack], now=t0, expected_rc=0)
+        self.assertEqual(drift_short["status"], "OK")
+        self.assertEqual(drift_short["resume_pass"], "short")
+        self.assertEqual(drift_short["resume_step"], "A1f")
 
 
 if __name__ == "__main__":

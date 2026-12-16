@@ -487,7 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_si.add_argument("--stack", required=True)
     p_si.add_argument("--trunk", required=True)
     p_si.add_argument("--git-common-dir")
-    p_si.add_argument("--phase", default="ANALYSIS", choices=STACK_PHASES)
+    p_si.add_argument("--phase", default="STACK_DECOMPOSITION", choices=STACK_PHASES)
     p_si.add_argument("--unattended", action="store_true")
     p_si.add_argument("--layers-json")
     p_si.add_argument("--active-layer-index", type=int)

@@ -29,8 +29,20 @@ PASS_TO_STEP: dict[str, str] = {
     "plan": "A1",
     "fix": "A1-fix",
     "short": "A1f",
-    "validate": "A2",
+    "verify": "A1-verify",
 }
+
+LEGACY_STEP_MAP: dict[str, str] = {
+    "A2": "A1-verify",
+    "A2f": "A1f",
+}
+
+
+def normalize_step_id(step_id: str | None) -> str | None:
+    """Map retired legacy step IDs to their current equivalents."""
+    if step_id is None:
+        return None
+    return LEGACY_STEP_MAP.get(step_id, step_id)
 
 IN_PROGRESS_MARKERS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD")
 
