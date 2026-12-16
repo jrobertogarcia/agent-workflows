@@ -149,6 +149,15 @@ class SentenceLengthTest(unittest.TestCase):
         findings = lint_prose.lint_text(text, "pr-handover")
         self.assertEqual([(f.line, f.rule_id) for f in findings], [(3, "sentence-length")])
 
+    def test_wrapped_list_item_continuation_checked_as_single_sentence(self):
+        text = (
+            "Intro.\n\n"
+            "- " + _words(15) + "\n"
+            "  " + _words(16) + ".\n"
+        )
+        findings = lint_prose.lint_text(text, "pr-handover")
+        self.assertEqual([(f.line, f.rule_id) for f in findings], [(3, "sentence-length")])
+
 
 class BurstinessTest(unittest.TestCase):
     def test_fewer_than_five_uniform_sentences_never_trigger(self):
@@ -283,6 +292,18 @@ class StructuralAiTellsTest(unittest.TestCase):
         ai_tells = [f for f in findings if f.rule_id.startswith("ai-tell-")]
         self.assertEqual(ai_tells, [])
 
+    def test_wrapped_bold_bullet_wall_detected_without_spurious_burstiness(self):
+        text = (
+            "- **Speed**: Runs fast across all\n"
+            "  supported platforms.\n"
+            "- **Safety**: Checks every untrusted\n"
+            "  input path carefully.\n"
+            "- **Clarity**: Emits line numbers for\n"
+            "  each finding.\n"
+        )
+        findings = lint_prose.lint_text(text, "plan-rfc")
+        self.assertEqual([(f.line, f.rule_id) for f in findings], [(1, "ai-tell-bold-bullet-wall")])
+
 
 class RepoPathValidationTest(unittest.TestCase):
     def test_existing_and_missing_repo_paths_and_skips(self):
@@ -324,6 +345,16 @@ class RepoPathValidationTest(unittest.TestCase):
             repo_findings = [f for f in findings if f.rule_id == "missing-repo-path"]
             self.assertEqual(len(repo_findings), 2)
             self.assertTrue(all("escapes repository root" in f.message for f in repo_findings))
+
+    def test_embedded_nul_byte_in_repo_path_reports_invalid_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            text = "Check `src/bad\x00.py` and [link](docs/bad\x00.md).\n"
+            findings = lint_prose.lint_text(text, "plan-rfc", repo=repo)
+            repo_findings = [f for f in findings if f.rule_id == "missing-repo-path"]
+            self.assertEqual(len(repo_findings), 2)
+            self.assertTrue(all(f.line == 1 for f in repo_findings))
+            self.assertTrue(all("Invalid repository path" in f.message for f in repo_findings))
 
 
 class CliAndExitCodeTest(unittest.TestCase):

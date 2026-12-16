@@ -32,7 +32,7 @@ class Finding:
 @dataclass(frozen=True)
 class _ParsedLine:
     line_no: int
-    kind: str  # code | blank | heading | hr | table | list_item | prose
+    kind: str  # code | blank | heading | hr | table | list_item | list_continuation | prose
     raw: str
     cleaned: str
 
@@ -360,6 +360,15 @@ def _parse_lines(text: str) -> list[_ParsedLine]:
         if not unquoted.strip():
             parsed.append(_ParsedLine(idx, "blank", raw, ""))
             continue
+        if (
+            parsed
+            and parsed[-1].kind in ("list_item", "list_continuation")
+            and raw[:1] in (" ", "\t")
+        ):
+            parsed.append(
+                _ParsedLine(idx, "list_continuation", raw, _clean_line_for_prose(unquoted.lstrip()))
+            )
+            continue
         parsed.append(_ParsedLine(idx, "prose", raw, _clean_line_for_prose(unquoted)))
 
     return parsed
@@ -564,7 +573,7 @@ def _check_bold_bullet_wall(parsed_lines: list[_ParsedLine]) -> list[Finding]:
         run_count = 0
 
     for item in parsed_lines:
-        if item.kind == "blank":
+        if item.kind in ("blank", "list_continuation"):
             continue
         if item.kind == "list_item" and _BOLD_BULLET_RE.match(item.raw):
             if run_count == 0:
@@ -630,7 +639,7 @@ def _check_repo_paths(parsed_lines: list[_ParsedLine], repo: Path) -> list[Findi
         for cand in _extract_repo_candidates(item.raw):
             try:
                 resolved = (repo_root / cand).resolve()
-            except OSError:
+            except (OSError, ValueError):
                 findings.append(
                     Finding(item.line_no, "missing-repo-path", f"Invalid repository path '{cand}'.")
                 )
@@ -666,6 +675,7 @@ def lint_text(text: str, profile: str, repo: Path | None = None) -> list[Finding
     paragraphs: list[tuple[int, list[_Sentence]]] = []
 
     current_prose: list[_ParsedLine] = []
+    current_list_item: list[_ParsedLine] = []
 
     def _flush_prose() -> None:
         if not current_prose:
@@ -676,14 +686,27 @@ def lint_text(text: str, profile: str, repo: Path | None = None) -> list[Finding
             all_sentences.extend(para_sentences)
         current_prose.clear()
 
+    def _flush_list_item() -> None:
+        if not current_list_item:
+            return
+        all_sentences.extend(_segment_block(current_list_item))
+        current_list_item.clear()
+
     for item in parsed_lines:
         if item.kind == "prose":
+            _flush_list_item()
             current_prose.append(item)
+        elif item.kind == "list_item":
+            _flush_prose()
+            _flush_list_item()
+            current_list_item.append(item)
+        elif item.kind == "list_continuation":
+            current_list_item.append(item)
         else:
             _flush_prose()
-            if item.kind == "list_item":
-                all_sentences.extend(_segment_block([item]))
+            _flush_list_item()
     _flush_prose()
+    _flush_list_item()
 
     findings: list[Finding] = []
     findings.extend(_check_sentence_length(all_sentences, cfg))
