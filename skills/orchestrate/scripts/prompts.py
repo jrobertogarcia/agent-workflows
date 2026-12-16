@@ -130,17 +130,15 @@ def _plan_instructions(
     if options.get("existing_commits"):
         parts.append("Note existing commits to keep or revert.")
     parts.append("Carry research qualifiers verbatim. Number Open Questions & Assumptions.")
-    if branch is None:
-        parts.append(
-            "Closing lines: `Escalation: none | multi-pr | high-ambiguity`, "
-            "`Branch: <Conventional Commits name>` (required when `Escalation: none`), "
-            "and second-to-last line `Open items: <n>`."
-        )
-    else:
-        parts.append(
-            "Closing lines: `Escalation: none | multi-pr | high-ambiguity`, "
-            "and second-to-last line `Open items: <n>`."
-        )
+    branch_clause = (
+        "`Branch: <Conventional Commits name>` (required when `Escalation: none`), "
+        if branch is None
+        else ""
+    )
+    parts.append(
+        f"Closing lines: `Escalation: none | multi-pr | high-ambiguity`, "
+        f"{branch_clause}and second-to-last line `Open items: <n>`."
+    )
     return parts
 
 

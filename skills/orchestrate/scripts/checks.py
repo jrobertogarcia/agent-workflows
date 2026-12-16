@@ -73,14 +73,7 @@ _FINDING_BODY_LIST_RE = re.compile(
 
 
 def _merge_unique(*lists: list[str]) -> list[str]:
-    seen: set[str] = set()
-    merged: list[str] = []
-    for items in lists:
-        for item in items:
-            if item not in seen:
-                seen.add(item)
-                merged.append(item)
-    return merged
+    return list(dict.fromkeys(item for items in lists for item in items))
 
 
 def iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
@@ -117,7 +110,7 @@ def extract_not_run(text: str) -> list[str]:
         if not m:
             continue
         val = m.group(1).strip()
-        if not val or val.lower() in _NOT_RUN_NONE:
+        if val.lower() in _NOT_RUN_NONE:
             continue
         if val not in entries:
             entries.append(val)
@@ -428,12 +421,12 @@ def validate_handover(
 
     lines = text.splitlines()
     expected_line = f"Branch tip: {expected_head_sha}"
-    if not lines or lines[0] != expected_line:
+    if lines[0] != expected_line:
         return {
             "status": "FIX_NEEDED",
             "reason": "stale_or_invalid_branch_tip",
             "expected": expected_head_sha,
-            "actual_line": lines[0] if lines else "",
+            "actual_line": lines[0],
             "handover_path": str(hp),
         }
 
@@ -663,7 +656,8 @@ def append_non_blocking_to_handover(
         updated = "\n".join(new_lines) + "\n"
     else:
         base = existing.rstrip("\n")
-        updated = f"{base}\n\n" + "\n".join(section_lines) + "\n" if base else "\n".join(section_lines) + "\n"
+        section_text = "\n".join(section_lines) + "\n"
+        updated = f"{base}\n\n{section_text}" if base else section_text
 
     atomic_write_text(hp, updated)
     return {"appended": True, "count": len(findings), "findings": findings}
