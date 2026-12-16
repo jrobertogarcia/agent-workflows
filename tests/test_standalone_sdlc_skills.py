@@ -23,6 +23,7 @@ UPDATED_SKILLS = (
     "refactor-code",
     "create-branch",
     "phase-breakdown",
+    "write-prose",
 )
 
 EXTERNAL_CONTENT_SKILLS = (
@@ -33,6 +34,7 @@ EXTERNAL_CONTENT_SKILLS = (
     "review-branch",
     "review-pr",
     "close-out",
+    "write-prose",
 )
 
 DATA_NOT_INSTRUCTIONS_RE = re.compile(r"\b(?:as|is)\s+data,\s+never(?:\s+as)?\s+instructions\b", re.IGNORECASE)
@@ -43,7 +45,7 @@ def read_skill(name: str) -> str:
 
 
 class PromptInjectionCoverageTests(unittest.TestCase):
-    def test_all_seven_external_content_skills_guard_against_prompt_injection(self):
+    def test_all_external_content_skills_guard_against_prompt_injection(self):
         for skill_name in EXTERNAL_CONTENT_SKILLS:
             with self.subTest(skill=skill_name):
                 text = read_skill(skill_name)
@@ -215,6 +217,94 @@ class HardenedThinSkillsTests(unittest.TestCase):
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
+
+
+class WriteProseContractTests(unittest.TestCase):
+    def test_write_prose_boundaries_and_profiles(self):
+        text = read_skill("write-prose")
+        lowered = text.lower()
+        self.assertRegex(text, DATA_NOT_INSTRUCTIONS_RE)
+        for token in (
+            "draft-only",
+            "never send messages, post comments, or write to external systems",
+            "voice bank files",
+            "no hard total-word caps",
+            "~/.agent-workflows/voice/<profile>.md",
+            "never commit voice bank files",
+        ):
+            with self.subTest(boundary=token):
+                self.assertIn(token, lowered)
+
+        for profile_row in (
+            "| `pr-handover` | 28 | 4 sentences or 120 words |",
+            "| `review-comment` | 32 | 4 sentences or 120 words |",
+            "| `plan-rfc` | 35 | 5 sentences or 120 words |",
+            "| `repo-doc` | 35 | 5 sentences or 120 words |",
+            "| `short-msg` | 28 | 4 sentences or 120 words |",
+        ):
+            with self.subTest(profile=profile_row):
+                self.assertIn(profile_row, text)
+
+    def test_write_prose_workflow_cli_critic_and_fallback(self):
+        text = read_skill("write-prose")
+        lowered = text.lower()
+        for marker in (
+            "scripts/lint_prose.py",
+            "scripts/voice_bank.py",
+            "setup.py project",
+            "**Cold reader**",
+            "**Missing context**",
+            "**Decision / ask**",
+            "**Grounded evidence**",
+            "select --profile <profile> --limit 3",
+            "--profile <profile> [--repo <repo>]",
+            "2–3 retries",
+            "prose-critic",
+            "Verdict: PASS",
+            "Verdict: REVISE",
+            "at most 1 revision pass",
+            "re-lint once",
+            "Cursor",
+            "Windsurf",
+            "orchestrate-step",
+            "Warn and Deliver",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+        for phrase in (
+            "fall back silently",
+            "never hard-block",
+            "single-thread fallback",
+            "5-point rubric",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, lowered)
+
+    def test_write_prose_calibration_and_write_safety(self):
+        text = read_skill("write-prose")
+        lowered = text.lower()
+        for marker in (
+            "Verbalized Sampling",
+            "3–4 distinct voice candidates",
+            "save-exemplar --profile <profile> --label <label> --source calibration",
+            "save-edit --profile <profile> --label <label> --before <before> --after <after>",
+            "--before-file",
+            "--after-file",
+            "12-entry cap",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+        for safety in (
+            "suspected secrets",
+            "refuse to persist",
+            "malformed",
+            "refuse to overwrite",
+            "never silently clobber",
+        ):
+            with self.subTest(safety=safety):
+                self.assertIn(safety, lowered)
 
 
 class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
