@@ -13,7 +13,6 @@ from typing import Any
 from archive import archive_stack
 from boot import (
     PASS_TO_STEP,
-    GhRunner,
     GitRunner,
     _default_git_runner,
     drift_check,
@@ -31,7 +30,7 @@ from checks import (
 )
 from comments import fetch_comments
 from draft import lint_pr_draft, parse_pr_draft
-from git_pr import create_branch, default_gh_runner
+from git_pr import GhRunner, create_branch, default_gh_runner
 from nearmiss import detect_unattended
 from paths import (
     ControlPlaneError,
@@ -1076,6 +1075,19 @@ def _route_provisional(
         )
 
     if worker_reply is None:
+        expected_step = meta.get("expected_step")
+        if expected_step:
+            return _redispatch_provisional_step(
+                state_root,
+                prov_dir,
+                meta,
+                expected_step,
+                purpose=meta.get("expected_purpose"),
+                worktree=worktree,
+                repo_root=repo_root,
+                unattended=unattended,
+                now=now,
+            )
         return _dispatch_initial_provisional(
             state_root,
             prov_dir,
@@ -1367,6 +1379,28 @@ def _redispatch_provisional_step(
     req_path = prov_dir / "requirements.md"
     reports_dir = prov_dir / "reports"
     if step_id == "plan":
+        if meta.get("pre_branch_plan_redispatched") and (prov_dir / "resolve.md").is_file():
+            return _emit_dispatch(
+                state_root,
+                step_id="plan",
+                worktree=worktree,
+                report_path=reports_dir / "plan-redispatch.md",
+                repo_root=repo_root,
+                provisional_path=prov_dir,
+                phase="START",
+                unattended=unattended,
+                inputs={
+                    "requirements": str(req_path),
+                    "prior_plan": str(prov_dir / "plan.md"),
+                    "branch_resolve": str(prov_dir / "resolve.md"),
+                },
+                options={
+                    "plan_path": str(prov_dir / "plan.md"),
+                    "planning_redispatch": True,
+                },
+                pre_branch=True,
+                now=now,
+            )
         return _emit_dispatch(
             state_root,
             step_id="plan",
@@ -1395,17 +1429,31 @@ def _redispatch_provisional_step(
             pre_branch=True,
             now=now,
         )
+    eff_purpose = purpose or "story"
+    if eff_purpose == "plan":
+        resolve_inputs: dict[str, Any] = {
+            "requirements": str(req_path),
+            "plan": str(prov_dir / "plan.md"),
+            "source": str(prov_dir / "plan.md"),
+            "item_kind": "plan",
+        }
+    else:
+        resolve_inputs = {
+            "requirements": str(req_path),
+            "source": str(reports_dir / "story.md"),
+            "item_kind": eff_purpose,
+        }
     return _emit_dispatch(
         state_root,
         step_id="resolve",
         worktree=worktree,
-        report_path=reports_dir / f"resolve-{purpose or 'story'}.md",
+        report_path=reports_dir / f"resolve-{eff_purpose}.md",
         repo_root=repo_root,
         provisional_path=prov_dir,
         phase="START",
         unattended=unattended,
-        inputs={"requirements": str(req_path), "item_kind": purpose or "story"},
-        purpose=purpose or "story",
+        inputs=resolve_inputs,
+        purpose=eff_purpose,
         pre_branch=True,
         now=now,
     )
@@ -1521,6 +1569,7 @@ def _activate_layer(
     *,
     worktree: str | Path,
     repo_root: str | Path,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
     git: GitRunner,
     gh: GhRunner,
     now: datetime | str | None,
@@ -1536,7 +1585,10 @@ def _activate_layer(
     open_layers: list[str] = []
     has_merged_lower = False
     for prev in layers[:layer_index]:
-        if prev.get("status") == "RELEASED":
+        prev_pr_state = (live_pr_states or {}).get(prev["branch"], {}).get("state")
+        if prev.get("status") == "MERGED" or prev_pr_state == "MERGED":
+            has_merged_lower = True
+        elif prev.get("status") == "RELEASED":
             open_layers.append(prev["branch"])
             parent = prev["branch"]
     stacked = len(layers) > 1
@@ -1597,6 +1649,7 @@ def _route_stack_decomposition(
     repo_root: str | Path,
     report_path: str | Path | None,
     worker_reply: str | None,
+    human_reply: str | None = None,
     git: GitRunner,
     gh: GhRunner,
     now: datetime | str | None,
@@ -1607,6 +1660,12 @@ def _route_stack_decomposition(
     reports_dir = s_dir / "reports"
 
     if worker_reply is None:
+        if human_reply:
+            m_narrow = _NARROW_RE.match(human_reply.strip())
+            if m_narrow:
+                direction = (m_narrow.group(1) or "").strip()
+                if direction:
+                    append_line(s_dir / "requirements.md", f"\n## Split feedback\n{direction}")
         inputs: dict[str, Any] = {"requirements": str(s_dir / "requirements.md")}
         if (s_dir / "resolve.md").is_file():
             inputs["stack_resolve"] = str(s_dir / "resolve.md")
@@ -2914,18 +2973,6 @@ def _prepare_release(
         }
         atomic_write_json(pending_path, pending)
 
-        dispatches: list[dict[str, Any]] = []
-        for ub in upper_branches:
-            assembled = assemble_prompt(
-                "upper-check",
-                worktree=worktree,
-                report_path=branch_dir(state_root, ub) / "reports" / "upper-check.md",
-                repo_root=repo_root,
-                branch=ub,
-                options={"upper_branch": ub},
-            )
-            dispatches.append(assembled)
-
         first = upper_branches[0]
         return _emit_dispatch(
             state_root,
@@ -2938,7 +2985,6 @@ def _prepare_release(
             phase="WAITING_RELEASE_APPROVAL",
             unattended=bool(stack.get("unattended")),
             options={"upper_branch": first},
-            parallel_dispatches=dispatches if len(dispatches) > 1 else None,
             now=now,
         )
 
@@ -2946,6 +2992,21 @@ def _prepare_release(
     upper_prs_map: dict[str, int] | None = None
     if pending_path.is_file():
         pending = json.loads(pending_path.read_text(encoding="utf-8"))
+        if pending.get("remaining"):
+            nxt = pending["remaining"][0]
+            return _emit_dispatch(
+                state_root,
+                step_id="upper-check",
+                worktree=worktree,
+                report_path=branch_dir(state_root, nxt) / "reports" / "upper-check.md",
+                repo_root=repo_root,
+                stack_name=stack_name,
+                branch=nxt,
+                phase="WAITING_RELEASE_APPROVAL",
+                unattended=bool(stack.get("unattended")),
+                options={"upper_branch": nxt},
+                now=now,
+            )
         leases = pending.get("leases")
         upper_prs_map = pending.get("upper_prs")
 
@@ -2979,7 +3040,10 @@ def _handle_upper_check_reply(
     pending_path = s_dir / "restack-pending.json"
     pending = json.loads(pending_path.read_text(encoding="utf-8"))
     snap = pending["snapshot_path"]
-    target_ub = upper_branch or (pending["remaining"][0] if pending["remaining"] else pending["upper_branches"][0])
+    if upper_branch and upper_branch in pending["upper_branches"]:
+        target_ub = upper_branch
+    else:
+        target_ub = pending["remaining"][0] if pending["remaining"] else pending["upper_branches"][0]
     reports_dir = branch_dir(state_root, target_ub) / "reports"
 
     eff_report = Path(report_path) if report_path else None
@@ -3134,6 +3198,7 @@ def _handle_draft_reply(
     draft_text = draft_path.read_text(encoding="utf-8")
     env = parse_pr_draft(draft_text)
     lint_fail_marker = b_dir / ".draft-lint-failed"
+    lint_stopped_marker = b_dir / ".draft-lint-stopped"
 
     if unattended:
         lint = lint_pr_draft(
@@ -3159,6 +3224,7 @@ def _handle_draft_reply(
                     feedback="Fix draft lint failures: " + "; ".join(lint["failures"]),
                     now=now,
                 )
+            atomic_write_text(lint_stopped_marker, "\n".join(lint["failures"]) + "\n")
             _append_roadblock(
                 b_dir / "roadblocks.md",
                 "draft",
@@ -3177,6 +3243,8 @@ def _handle_draft_reply(
             )
         if lint_fail_marker.is_file():
             lint_fail_marker.unlink()
+        if lint_stopped_marker.is_file():
+            lint_stopped_marker.unlink()
     elif not env["envelope_ok"]:
         return _dispatch_draft(
             state_root,
@@ -3211,6 +3279,7 @@ def _route_waiting_release_approval(
     *,
     worktree: str | Path,
     repo_root: str | Path,
+    caller_branch: str | None = None,
     step: str | None,
     report_path: str | Path | None,
     worker_reply: str | None,
@@ -3241,7 +3310,7 @@ def _route_waiting_release_approval(
                 state,
                 worktree=worktree,
                 repo_root=repo_root,
-                upper_branch=None,
+                upper_branch=caller_branch,
                 report_path=report_path,
                 worker_reply=worker_reply,
                 git=git,
@@ -3350,8 +3419,10 @@ def _route_waiting_release_approval(
                 now=now,
             )
 
+    lint_stopped_marker = b_dir / ".draft-lint-stopped"
+    draft_lint_stopped = lint_stopped_marker.is_file()
     has_unresolved_blocking = state["artifacts"].get("last_verdict") == "REQUEST CHANGES"
-    can_auto = unattended and not has_unresolved_blocking
+    can_auto = unattended and not has_unresolved_blocking and not draft_lint_stopped
     approved = (human_reply is not None and human_reply.strip().lower() == "approve") or (
         human_reply is None and can_auto
     )
@@ -3364,10 +3435,15 @@ def _route_waiting_release_approval(
             stack_name=stack_name,
             branch=branch,
             phase="WAITING_RELEASE_APPROVAL",
-            unattended=unattended,
+            unattended=False if draft_lint_stopped else unattended,
             pr_draft_path=str(draft_path),
             last_verdict=state["artifacts"].get("last_verdict"),
         )
+
+    if lint_stopped_marker.is_file():
+        lint_stopped_marker.unlink()
+    if (b_dir / ".draft-lint-failed").is_file():
+        (b_dir / ".draft-lint-failed").unlink()
 
     if human_reply is None and can_auto:
         append_decision(
@@ -3706,7 +3782,32 @@ def _route_blocked(
                     purpose="triage",
                     now=now,
                 )
-        target_step = normalize_step_id(last_step) or "A1"
+        raw_target = normalize_step_id(last_step)
+        if raw_target is None:
+            if blocked_from == "PLANNING":
+                target_step = "plan"
+            elif blocked_from == "WAITING_RELEASE_APPROVAL":
+                target_step = "draft"
+            elif blocked_from == "AUDITING":
+                target_step = "B"
+            else:
+                target_step = "A1"
+        else:
+            target_step = raw_target
+        if target_step == "plan" or (
+            blocked_from == "PLANNING" and not state["gates"]["gate_1_plan_approved"]
+        ):
+            state = transition_state(state, "PLANNING", pass_name="plan", reset_retries=True, now=now)
+            save_state(state_root, branch, state, now=now)
+            return _dispatch_layer_plan(
+                state_root, stack, state, worktree=worktree, repo_root=repo_root, now=now
+            )
+        if target_step == "draft":
+            state = transition_state(state, "WAITING_RELEASE_APPROVAL", reset_retries=True, now=now)
+            save_state(state_root, branch, state, now=now)
+            return _dispatch_draft(
+                state_root, stack, state, worktree=worktree, repo_root=repo_root, now=now
+            )
         if target_step == "B":
             state = transition_state(state, "AUDITING", reset_retries=True, now=now)
             save_state(state_root, branch, state, now=now)
@@ -4204,6 +4305,7 @@ def next_step(
                 unattended=bool(stack.get("unattended")),
             )
 
+    live_pr_states: dict[str, dict[str, Any]] | None = None
     if pr_states is not None:
         rec = reconcile(
             root,
@@ -4222,6 +4324,7 @@ def next_step(
                 detail=rec,
             )
         stack = rec["stack"]
+        live_pr_states = rec.get("live_pr_states")
 
     phase = stack["phase"]
     if phase == "STACK_DECOMPOSITION":
@@ -4232,6 +4335,7 @@ def next_step(
             repo_root=repo_root,
             report_path=report_path,
             worker_reply=worker_reply,
+            human_reply=eff_human,
             git=git,
             gh=gh,
             now=now,
@@ -4272,6 +4376,7 @@ def next_step(
         worker_reply=worker_reply,
         human_reply=eff_human,
         release_result=release_result,
+        live_pr_states=live_pr_states,
         git=git,
         gh=gh,
         now=now,
@@ -4290,6 +4395,7 @@ def _route_layers(
     worker_reply: str | None,
     human_reply: str | None,
     release_result: dict[str, Any] | None,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
     git: GitRunner,
     gh: GhRunner,
     now: datetime | str | None,
@@ -4347,6 +4453,7 @@ def _route_layers(
                 next_pending,
                 worktree=worktree,
                 repo_root=repo_root,
+                live_pr_states=live_pr_states,
                 git=git,
                 gh=gh,
                 now=now,
@@ -4369,6 +4476,7 @@ def _route_layers(
             active_idx,
             worktree=worktree,
             repo_root=repo_root,
+            live_pr_states=live_pr_states,
             git=git,
             gh=gh,
             now=now,
@@ -4431,6 +4539,7 @@ def _route_layers(
             state,
             worktree=worktree,
             repo_root=repo_root,
+            caller_branch=branch,
             step=step,
             report_path=report_path,
             worker_reply=worker_reply,

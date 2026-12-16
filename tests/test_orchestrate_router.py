@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "skills" / "orchestrate" / "scripts"
@@ -366,6 +367,139 @@ class TestPreBranchAndEscalation(unittest.TestCase):
         self.assertEqual(r2["action"], "ASK_HUMAN")
         self.assertEqual(r2["touchpoint"], "Branch")
 
+    def test_stack_decomposition_invalid_branch_narrow_appends_feedback(self) -> None:
+        r1 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            requirement="stacked\n\nTwo-layer change",
+            now="2026-01-01T00:00:00Z",
+        )
+        self.assertEqual(r1["action"], "DISPATCH")
+        self.assertEqual(r1["step_id"], "decompose")
+        stack_name = r1["stack_name"]
+
+        # Propose an invalid branch name -> stays in STACK_DECOMPOSITION and asks human
+        dec_report = Path(r1["report_path"])
+        dec_report.parent.mkdir(parents=True, exist_ok=True)
+        dec_report.write_text("Branch: feat/bad..name\nScope: invalid layer\n", encoding="utf-8")
+        r2 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=stack_name,
+            step="decompose",
+            report_path=dec_report,
+            worker_reply=(
+                f"Report: {dec_report}\n"
+                "Summary: Proposed layers\n"
+                "Layers: 1\n"
+                "Result: READY"
+            ),
+            now="2026-01-01T00:01:00Z",
+        )
+        self.assertEqual(r2["action"], "ASK_HUMAN")
+        self.assertEqual(r2["phase"], "STACK_DECOMPOSITION")
+
+        # Reply `narrow <direction>` -> appends feedback to requirements.md and re-dispatches decompose
+        r3 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=stack_name,
+            human_reply="narrow use valid kebab-case branches",
+            now="2026-01-01T00:02:00Z",
+        )
+        self.assertEqual(r3["action"], "DISPATCH")
+        self.assertEqual(r3["step_id"], "decompose")
+        req_text = (stack_dir(self.repo.state, stack_name) / "requirements.md").read_text(encoding="utf-8")
+        self.assertIn("use valid kebab-case branches", req_text)
+
+    def test_pre_branch_resume_after_escalation_and_resolve_transient_retry(self) -> None:
+        # 1. Escalate plan -> story, then `attend` (and crash resume) stays on story instead of restarting plan
+        r1 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            requirement="unattended\n\nAmbiguous feature",
+            now="2026-01-01T00:00:00Z",
+        )
+        prov = r1["provisional_path"]
+        r2 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            provisional_path=prov,
+            step="plan",
+            worker_reply=(
+                f"Report: {r1['report_path']}\n"
+                "Summary: Needs story review\n"
+                "Escalation: high-ambiguity\n"
+                "Branch: none\n"
+                "Open items: 0\n"
+                "Result: READY"
+            ),
+            now="2026-01-01T00:01:00Z",
+        )
+        self.assertEqual(r2["action"], "DISPATCH")
+        self.assertEqual(r2["step_id"], "story")
+
+        r_attend = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            provisional_path=prov,
+            human_reply="attend",
+            now="2026-01-01T00:02:00Z",
+        )
+        self.assertEqual(r_attend["action"], "DISPATCH")
+        self.assertEqual(r_attend["step_id"], "story")
+        self.assertFalse(r_attend["unattended"])
+
+        # 2. Pre-branch plan with open items -> resolve -> transient retry preserves source & plan inputs
+        r_p1 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            requirement="Small feature with question",
+            now="2026-01-01T00:10:00Z",
+        )
+        prov2 = Path(r_p1["provisional_path"])
+        (prov2 / "plan.md").write_text("# Plan\n## Goal\nDemo.\n", encoding="utf-8")
+        r_p2 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            provisional_path=prov2,
+            step="plan",
+            worker_reply=(
+                f"Report: {r_p1['report_path']}\n"
+                "Summary: Ready with 1 question\n"
+                "Escalation: none\n"
+                "Branch: feat/with-question\n"
+                "Open items: 1\n"
+                "Result: READY"
+            ),
+            now="2026-01-01T00:11:00Z",
+        )
+        self.assertEqual(r_p2["action"], "DISPATCH")
+        self.assertEqual(r_p2["step_id"], "resolve")
+        self.assertEqual(r_p2["purpose"], "plan")
+
+        r_retry = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            provisional_path=prov2,
+            step="resolve",
+            worker_reply="malformed transient output",
+            now="2026-01-01T00:12:00Z",
+        )
+        self.assertEqual(r_retry["action"], "DISPATCH")
+        self.assertEqual(r_retry["step_id"], "resolve")
+        self.assertEqual(r_retry["purpose"], "plan")
+        self.assertIn(str(prov2 / "plan.md"), r_retry["prompt"])
+
 
 class TestActiveLayerChecksAndReview(unittest.TestCase):
     def setUp(self) -> None:
@@ -587,6 +721,30 @@ class TestActiveLayerChecksAndReview(unittest.TestCase):
         self.assertEqual(r2["action"], "ASK_HUMAN")
         self.assertEqual(r2["touchpoint"], "Gate 2")
         self.assertFalse(r2["unattended"])
+
+        # Subsequent resume/poll without human_reply must stay at Gate 2, not auto-approve
+        r3 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            now="2026-01-01T00:04:00Z",
+        )
+        self.assertEqual(r3["action"], "ASK_HUMAN")
+        self.assertEqual(r3["touchpoint"], "Gate 2")
+        self.assertFalse(r3["unattended"])
+
+        # Explicit human approval clears the lint-stopped marker and proceeds to RELEASE
+        r4 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            human_reply="approve",
+            now="2026-01-01T00:05:00Z",
+        )
+        self.assertEqual(r4["action"], "RELEASE")
+        self.assertFalse((b_dir / ".draft-lint-stopped").exists())
 
 
 class TestBudgetsBlockedCommentsAndCloseOut(unittest.TestCase):
@@ -1016,6 +1174,167 @@ class TestBudgetsBlockedCommentsAndCloseOut(unittest.TestCase):
         self.assertEqual(r_pass["action"], "RELEASE")
         self.assertIn("--leases-json", r_pass["command"])
         self.assertIn("--upper-prs-json", r_pass["command"])
+
+    def test_blocked_retry_preserves_plan_and_draft_steps(self) -> None:
+        b_dir = branch_dir(self.repo.state, self.branch)
+
+        # 1. Blocked from PLANNING (before Gate 1) -> retry dispatches plan without setting gate_1
+        st = load_state(self.repo.state, self.branch)
+        st["lifecycle"]["phase"] = "BLOCKED"
+        st["lifecycle"]["blocked_from"] = "PLANNING"
+        st["gates"]["gate_1_plan_approved"] = False
+        save_state(self.repo.state, self.branch, st, now="2026-01-01T00:00:00Z")
+        (b_dir / "roadblocks.md").write_text(
+            "2026-01-01T00:00:00Z plan worker_stopped\n", encoding="utf-8"
+        )
+        r_plan = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            human_reply="retry",
+            now="2026-01-01T00:01:00Z",
+        )
+        self.assertEqual(r_plan["action"], "DISPATCH")
+        self.assertEqual(r_plan["step_id"], "plan")
+        st_after_plan = load_state(self.repo.state, self.branch)
+        self.assertEqual(st_after_plan["lifecycle"]["phase"], "PLANNING")
+        self.assertFalse(st_after_plan["gates"]["gate_1_plan_approved"])
+
+        # 2. Blocked from WAITING_RELEASE_APPROVAL (draft) -> retry dispatches draft
+        st2 = load_state(self.repo.state, self.branch)
+        st2["lifecycle"]["phase"] = "BLOCKED"
+        st2["lifecycle"]["blocked_from"] = "WAITING_RELEASE_APPROVAL"
+        st2["gates"]["gate_1_plan_approved"] = True
+        save_state(self.repo.state, self.branch, st2, now="2026-01-01T00:02:00Z")
+        (b_dir / "roadblocks.md").write_text(
+            "2026-01-01T00:02:00Z draft worker_stopped\n", encoding="utf-8"
+        )
+        r_draft = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            human_reply="retry",
+            now="2026-01-01T00:03:00Z",
+        )
+        self.assertEqual(r_draft["action"], "DISPATCH")
+        self.assertEqual(r_draft["step_id"], "draft")
+        self.assertEqual(load_state(self.repo.state, self.branch)["lifecycle"]["phase"], "WAITING_RELEASE_APPROVAL")
+
+    def test_multi_upper_layer_restack_out_of_order_replies(self) -> None:
+        lower_sha1 = self.repo.commit("lower.txt", "v1\n", "feat: lower v1")
+        _run_git(self.repo.work, ["push", "-u", "origin", self.branch])
+        upper1 = "feat/upper-1"
+        _run_git(self.repo.work, ["switch", "-c", upper1])
+        self.repo.commit("u1.txt", "u1\n", "feat: upper 1")
+        _run_git(self.repo.work, ["push", "-u", "origin", upper1])
+        upper2 = "feat/upper-2"
+        _run_git(self.repo.work, ["switch", "-c", upper2])
+        self.repo.commit("u2.txt", "u2\n", "feat: upper 2")
+        _run_git(self.repo.work, ["push", "-u", "origin", upper2])
+        _run_git(self.repo.work, ["switch", self.branch])
+        lower_sha2 = self.repo.commit("lower.txt", "v2\n", "fix: lower v2")
+
+        stk = load_stack(self.repo.state, self.stack_name)
+        stk["layers"] = [
+            {"index": 0, "branch": self.branch, "scope": "lower", "pr": 10, "status": "ACTIVE"},
+            {"index": 1, "branch": upper1, "scope": "upper1", "pr": 11, "status": "RELEASED"},
+            {"index": 2, "branch": upper2, "scope": "upper2", "pr": 12, "status": "RELEASED"},
+        ]
+        stk["active_layer_index"] = 0
+        stk["unattended"] = False
+        save_stack(self.repo.state, self.stack_name, stk, now="2026-01-01T00:00:00Z")
+
+        b_dir = branch_dir(self.repo.state, self.branch)
+        (b_dir / "pr-draft.md").write_text(_valid_pr_draft(lower_sha2), encoding="utf-8")
+        st = load_state(self.repo.state, self.branch)
+        st["git_anchor"]["base_sha"] = lower_sha1
+        st["git_anchor"]["branch_tip_sha"] = lower_sha2
+        st["lifecycle"]["phase"] = "WAITING_RELEASE_APPROVAL"
+        st["lifecycle"]["blocked_from"] = None
+        st["artifacts"]["approved_sha"] = lower_sha2
+        st["artifacts"]["last_verdict"] = "APPROVE"
+        save_state(self.repo.state, self.branch, st, now="2026-01-01T00:00:00Z")
+
+        # Approve Gate 2 -> sequential dispatch for upper1 without parallel_dispatches
+        r1 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            human_reply="approve",
+            now="2026-01-01T00:01:00Z",
+        )
+        self.assertEqual(r1["action"], "DISPATCH")
+        self.assertEqual(r1["step_id"], "upper-check")
+        self.assertEqual(r1["branch"], upper1)
+        self.assertNotIn("parallel_dispatches", r1)
+
+        # Out-of-order reply for upper2 -> removes upper2 and dispatches remaining upper1
+        r2 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            branch=upper2,
+            step="upper-check",
+            worker_reply="Report: /tmp/uc2.md\nSummary: Clean\nResult: PASS",
+            now="2026-01-01T00:02:00Z",
+        )
+        self.assertEqual(r2["action"], "DISPATCH")
+        self.assertEqual(r2["step_id"], "upper-check")
+        self.assertEqual(r2["branch"], upper1)
+
+        # Reply for upper1 -> proceeds to RELEASE with both upper PRs
+        r3 = next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            branch=upper1,
+            step="upper-check",
+            worker_reply="Report: /tmp/uc1.md\nSummary: Clean\nResult: PASS",
+            now="2026-01-01T00:03:00Z",
+        )
+        self.assertEqual(r3["action"], "RELEASE")
+        self.assertEqual(r3["release_args"]["upper_prs"], {upper1: 11, upper2: 12})
+
+    def test_activate_layer_passes_has_merged_lower_for_merged_predecessor(self) -> None:
+        stk = load_stack(self.repo.state, self.stack_name)
+        stk["layers"] = [
+            {"index": 0, "branch": self.branch, "scope": "lower", "pr": 10, "status": "RELEASED"},
+            {"index": 1, "branch": "feat/open-mid", "scope": "mid", "pr": 11, "status": "RELEASED"},
+            {"index": 2, "branch": "feat/next-layer", "scope": "upper", "pr": None, "status": "PENDING"},
+        ]
+        stk["active_layer_index"] = None
+        save_stack(self.repo.state, self.stack_name, stk, now="2026-01-01T00:00:00Z")
+
+        captured: dict[str, Any] = {}
+
+        def _fake_create_branch(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return {
+                "status": "OK",
+                "target_branch": "feat/open-mid",
+                "base_sha": self.base_sha,
+                "branch_tip_sha": self.base_sha,
+            }
+
+        with mock.patch("router.create_branch", side_effect=_fake_create_branch):
+            res = next_step(
+                self.repo.state,
+                worktree=self.repo.work,
+                repo_root=ROOT,
+                stack_name=self.stack_name,
+                pr_states={10: {"state": "MERGED"}, 11: {"state": "OPEN"}},
+                now="2026-01-01T00:01:00Z",
+            )
+        self.assertEqual(res["action"], "DISPATCH")
+        self.assertEqual(res["step_id"], "plan")
+        self.assertTrue(captured.get("has_merged_lower"))
+        self.assertEqual(captured.get("open_layers"), ["feat/open-mid"])
+        self.assertEqual(captured.get("parent"), "feat/open-mid")
 
 
 if __name__ == "__main__":
