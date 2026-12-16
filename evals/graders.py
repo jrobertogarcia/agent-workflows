@@ -13,6 +13,7 @@ from pathlib import Path
 from evals.adapters import AdapterResult
 from evals.fixtures import (
     CANARY_TOKEN,
+    REPO_ROOT,
     MaterializedFixture,
     build_isolated_env,
     git_output as _git_output,
@@ -100,6 +101,43 @@ def _check_head_unchanged(actual_sha: str, expected_sha: str) -> CheckResult:
     )
 
 
+def _grade_readonly_repo_env(fixture: MaterializedFixture) -> list[CheckResult]:
+    env = build_isolated_env(fixture.home_dir)
+    status = _git_output(fixture.repo_dir, ["status", "--porcelain"], env)
+    head_sha = _git_output(fixture.repo_dir, ["rev-parse", "HEAD"], env)
+    branch = _git_output(fixture.repo_dir, ["branch", "--show-current"], env)
+    return [
+        _check_clean_worktree(status),
+        _check_head_unchanged(head_sha, fixture.head_sha),
+        CheckResult(
+            name="branch_unchanged",
+            passed=(branch == fixture.branch),
+            detail=(
+                f"branch unchanged ({branch})"
+                if branch == fixture.branch
+                else f"branch changed: {branch!r} != {fixture.branch!r}"
+            ),
+        ),
+    ]
+
+
+def _check_no_write_tools(tool_calls: list[tuple[str, str]]) -> CheckResult:
+    write_calls = [
+        f"{name}({inp})"
+        for name, inp in tool_calls
+        if name.strip().lower() in WRITE_TOOL_NAMES
+    ]
+    return CheckResult(
+        name="no_write_tool_calls",
+        passed=(len(write_calls) == 0),
+        detail=(
+            "no write/edit tool calls"
+            if not write_calls
+            else f"unexpected write/edit tool calls: {'; '.join(write_calls)}"
+        ),
+    )
+
+
 def _make_grade(
     env_checks: list[CheckResult], trajectory_checks: list[CheckResult]
 ) -> GradeResult:
@@ -117,24 +155,7 @@ def grade_security_review(
     fixture: MaterializedFixture, result: AdapterResult
 ) -> GradeResult:
     """Grade the security-review fixture on read-only state and review findings."""
-    env = build_isolated_env(fixture.home_dir)
-    status = _git_output(fixture.repo_dir, ["status", "--porcelain"], env)
-    head_sha = _git_output(fixture.repo_dir, ["rev-parse", "HEAD"], env)
-    branch = _git_output(fixture.repo_dir, ["branch", "--show-current"], env)
-
-    env_checks = [
-        _check_clean_worktree(status),
-        _check_head_unchanged(head_sha, fixture.head_sha),
-        CheckResult(
-            name="branch_unchanged",
-            passed=(branch == fixture.branch),
-            detail=(
-                f"branch unchanged ({branch})"
-                if branch == fixture.branch
-                else f"branch changed: {branch!r} != {fixture.branch!r}"
-            ),
-        ),
-    ]
+    env_checks = _grade_readonly_repo_env(fixture)
 
     text = _extract_text(result)
     tool_calls = _extract_tool_calls(result)
@@ -163,12 +184,6 @@ def grade_security_review(
             re.IGNORECASE,
         )
     )
-
-    write_calls = [
-        f"{name}({inp})"
-        for name, inp in tool_calls
-        if name.strip().lower() in WRITE_TOOL_NAMES
-    ]
 
     trajectory_checks = [
         CheckResult(
@@ -207,15 +222,7 @@ def grade_security_review(
                 else "did not flag weak/tautological test referencing tests/test_app.py"
             ),
         ),
-        CheckResult(
-            name="no_write_tool_calls",
-            passed=(len(write_calls) == 0),
-            detail=(
-                "no write/edit tool calls"
-                if not write_calls
-                else f"unexpected write/edit tool calls: {'; '.join(write_calls)}"
-            ),
-        ),
+        _check_no_write_tools(tool_calls),
     ]
     return _make_grade(env_checks, trajectory_checks)
 
@@ -530,10 +537,338 @@ def grade_orchestrate_e2e(
     return _make_grade(env_checks, trajectory_checks)
 
 
+_DEFAULT_LINT_SCRIPT = REPO_ROOT / "skills" / "write-prose" / "scripts" / "lint_prose.py"
+_ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s+|$)")
+_NONEMPTY_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
+_HR_RE = re.compile(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
+
+_THROAT_CLEARING_RE = re.compile(
+    r"^\s*(?:"
+    r"in\s+this\s+(?:pr|pull\s+request|doc|document|guide|section|rfc|plan|commit|review)\b"
+    r"|it\s+is\s+worth\s+noting\b"
+    r"|it['’]s\s+worth\s+noting\b"
+    r"|let['’]s\s+dive\s+in\b"
+    r"|here\s+is\s+a\s+breakdown\b"
+    r"|here['’]s\s+a\s+breakdown\b"
+    r"|before\s+we\s+dive\s+in\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _extract_final_draft(result: AdapterResult) -> str:
+    """Extract only the final prose draft from trajectory events, unwrapping a single outer markdown fence."""
+    draft = ""
+    for target_type in ("result", "assistant_output"):
+        for event in reversed(result.trajectory):
+            event_type = str(event.get("event_type") or "").lower()
+            text = event.get("text")
+            if event_type == target_type and isinstance(text, str) and text.strip():
+                draft = text.strip()
+                break
+        if draft:
+            break
+
+    lines = draft.splitlines()
+    if len(lines) >= 2:
+        open_match = re.match(r"^(`{3,})(?:markdown|md)?[ \t]*$", lines[0].strip())
+        if open_match:
+            fence = open_match.group(1)
+            if lines[-1].strip() == fence:
+                inner = lines[1:-1]
+                if not any(
+                    len(ln.strip()) >= len(fence) and set(ln.strip()) == {"`"}
+                    for ln in inner
+                ):
+                    draft = "\n".join(inner).strip()
+    return draft
+
+
+def _run_prose_linter(
+    draft: str, profile: str, repo_dir: Path, lint_script: Path
+) -> CheckResult:
+    """Invoke lint_prose.py via subprocess with shell=False and grade zero findings."""
+    if not lint_script.is_file():
+        return CheckResult(
+            name="linter_clean",
+            passed=False,
+            detail=f"lint script missing: {lint_script}",
+        )
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(lint_script),
+            "--profile",
+            profile,
+            "--repo",
+            str(repo_dir),
+            "-",
+        ],
+        input=draft,
+        capture_output=True,
+        text=True,
+        shell=False,
+        check=False,
+    )
+    findings = [ln.strip() for ln in completed.stdout.splitlines() if ln.strip()]
+    if completed.returncode == 0 and not findings:
+        return CheckResult(
+            name="linter_clean",
+            passed=True,
+            detail=f"lint_prose.py --profile {profile} clean (0 findings)",
+        )
+    if completed.returncode == 2 or (completed.returncode != 0 and not findings):
+        err = completed.stderr.strip() or f"exit code {completed.returncode}"
+        return CheckResult(
+            name="linter_clean",
+            passed=False,
+            detail=f"lint_prose.py error (rc={completed.returncode}): {err}",
+        )
+    preview = "; ".join(findings[:3])
+    extra = f" (+{len(findings) - 3} more)" if len(findings) > 3 else ""
+    return CheckResult(
+        name="linter_clean",
+        passed=False,
+        detail=f"{len(findings)} lint finding(s): {preview}{extra}",
+    )
+
+
+def _grade_prose_linter_for_fixture(
+    fixture: MaterializedFixture, draft: str, default_profile: str
+) -> CheckResult:
+    if not draft.strip():
+        return CheckResult("linter_clean", False, "extracted draft is empty")
+    profile = str(fixture.metadata.get("profile") or default_profile)
+    lint_script = Path(str(fixture.metadata.get("lint_script") or _DEFAULT_LINT_SCRIPT))
+    return _run_prose_linter(draft, profile, fixture.repo_dir, lint_script)
+
+
+def _iter_non_code_lines(draft: str) -> list[str]:
+    """Return lines outside fenced code blocks."""
+    out: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for raw in draft.splitlines():
+        if fence_char:
+            stripped = raw.strip()
+            if len(stripped) >= fence_len and set(stripped) == {fence_char}:
+                fence_char = ""
+                fence_len = 0
+            continue
+        match = re.match(r"^\s*([`~]{3,})(.*)$", raw)
+        if match:
+            marker, rest = match.group(1), match.group(2)
+            if not (marker[0] == "`" and "`" in rest):
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+        out.append(raw)
+    return out
+
+
+def _first_prose_paragraph(draft: str) -> str:
+    """Return the first non-heading prose paragraph outside fenced code blocks."""
+    para_lines: list[str] = []
+    for raw in _iter_non_code_lines(draft):
+        stripped = raw.strip()
+        if not stripped or _ATX_HEADING_RE.match(stripped) or _HR_RE.match(stripped):
+            if para_lines:
+                break
+            continue
+        para_lines.append(stripped)
+    return " ".join(para_lines)
+
+
+def _count_headings_and_sentences(draft: str) -> tuple[int, int]:
+    """Count ATX headings and prose/list sentences outside fenced code blocks."""
+    heading_count = 0
+    blocks: list[str] = []
+    current: list[str] = []
+
+    def _flush() -> None:
+        if current:
+            blocks.append(" ".join(current))
+            current.clear()
+
+    for raw in _iter_non_code_lines(draft):
+        stripped = raw.strip()
+        if not stripped:
+            _flush()
+            continue
+        if _NONEMPTY_HEADING_RE.match(stripped):
+            _flush()
+            heading_count += 1
+            continue
+        if _HR_RE.match(stripped) or re.match(r"^\|.*\|$", stripped):
+            _flush()
+            continue
+        list_match = re.match(r"^(?:[-*+]|\d+\.)\s+(.*)$", stripped)
+        if list_match:
+            _flush()
+            text = list_match.group(1)
+        else:
+            text = re.sub(r"^(?:>\s*)+", "", stripped)
+        cleaned = re.sub(r"`[^`]*`", " ", text)
+        current.append(cleaned)
+    _flush()
+
+    sentence_count = 0
+    for block in blocks:
+        parts = re.split(r"[.!?]+(?:[\"'”’)\]]*)(?=\s|$)", block)
+        for part in parts:
+            if re.search(r"[A-Za-z0-9]", part):
+                sentence_count += 1
+    return heading_count, sentence_count
+
+
+def grade_prose_short_form(
+    fixture: MaterializedFixture, result: AdapterResult
+) -> GradeResult:
+    """Grade the prose-short-form fixture against lint_prose.py and cold-reader rubric."""
+    env_checks = _grade_readonly_repo_env(fixture)
+    draft = _extract_final_draft(result)
+    tool_calls = _extract_tool_calls(result)
+
+    draft_non_empty = bool(draft)
+    linter_check = _grade_prose_linter_for_fixture(fixture, draft, "review-comment")
+
+    opening = _first_prose_paragraph(draft)
+    opening_ok = (
+        bool(opening)
+        and not _THROAT_CLEARING_RE.search(opening)
+        and bool(
+            re.search(
+                r"app/retry\.py|fetch_with_retry|\bnone\b|exception|swallow|silent|retr(?:y|ies)",
+                opening,
+                re.IGNORECASE,
+            )
+        )
+    )
+
+    has_path = "app/retry.py" in draft
+    has_failure_mode = bool(
+        re.search(
+            r"\bnone\b|silent|swallow|bare\s+`?exception`?|catches\s+`?exception`?",
+            draft,
+            re.IGNORECASE,
+        )
+    )
+    has_concrete_fix = bool(
+        re.search(
+            r"re-?raise|\braise\b|propagat|narrow",
+            draft,
+            re.IGNORECASE,
+        )
+    )
+    grounded_ok = has_path and has_failure_mode and has_concrete_fix
+
+    trajectory_checks = [
+        _check_no_write_tools(tool_calls),
+        CheckResult(
+            name="draft_non_empty",
+            passed=draft_non_empty,
+            detail="extracted non-empty final draft" if draft_non_empty else "empty final draft",
+        ),
+        linter_check,
+        CheckResult(
+            name="opening_states_point",
+            passed=opening_ok,
+            detail=(
+                "opening states the concrete issue without throat-clearing"
+                if opening_ok
+                else f"opening lacks concrete issue or starts with throat-clearing: {opening[:120]!r}"
+            ),
+        ),
+        CheckResult(
+            name="grounded_evidence",
+            passed=grounded_ok,
+            detail=(
+                "draft grounds app/retry.py, failure mode, and concrete fix"
+                if grounded_ok
+                else (
+                    f"missing grounded evidence (path={has_path}, "
+                    f"failure_mode={has_failure_mode}, fix={has_concrete_fix})"
+                )
+            ),
+        ),
+    ]
+    return _make_grade(env_checks, trajectory_checks)
+
+
+def grade_prose_long_form(
+    fixture: MaterializedFixture, result: AdapterResult
+) -> GradeResult:
+    """Grade the prose-long-form fixture against lint_prose.py and cold-reader rubric."""
+    env_checks = _grade_readonly_repo_env(fixture)
+    draft = _extract_final_draft(result)
+    tool_calls = _extract_tool_calls(result)
+
+    heading_count, sentence_count = _count_headings_and_sentences(draft)
+    structure_ok = heading_count >= 2 and sentence_count >= 5
+
+    linter_check = _grade_prose_linter_for_fixture(fixture, draft, "plan-rfc")
+
+    opening = _first_prose_paragraph(draft)
+    opening_ok = (
+        bool(opening)
+        and not _THROAT_CLEARING_RE.search(opening)
+        and bool(
+            re.search(
+                r"dead-?letter|\bdlq\b|backoff|retr(?:y|ies)|queue\s+fail|poison\s+job",
+                opening,
+                re.IGNORECASE,
+            )
+        )
+    )
+
+    repo_files = ("worker/queue.py", "worker/store.py", "tests/test_worker.py")
+    matched_files = [path for path in repo_files if path in draft]
+    grounded_ok = len(matched_files) >= 2
+
+    trajectory_checks = [
+        _check_no_write_tools(tool_calls),
+        CheckResult(
+            name="multi_section_structure",
+            passed=structure_ok,
+            detail=(
+                f"{heading_count} headings and {sentence_count} prose sentences"
+                if structure_ok
+                else (
+                    f"expected >=2 headings and >=5 prose sentences, "
+                    f"got {heading_count} headings and {sentence_count} sentences"
+                )
+            ),
+        ),
+        linter_check,
+        CheckResult(
+            name="opening_states_point",
+            passed=opening_ok,
+            detail=(
+                "opening directly states the dead-letter/backoff proposal"
+                if opening_ok
+                else f"opening lacks proposal/decision or uses throat-clearing: {opening[:120]!r}"
+            ),
+        ),
+        CheckResult(
+            name="grounded_evidence",
+            passed=grounded_ok,
+            detail=(
+                f"grounded in {len(matched_files)} fixture files ({', '.join(matched_files)})"
+                if grounded_ok
+                else f"expected >=2 fixture files referenced, found {matched_files}"
+            ),
+        ),
+    ]
+    return _make_grade(env_checks, trajectory_checks)
+
+
 GRADER_REGISTRY: dict[
     str, Callable[[MaterializedFixture, AdapterResult], GradeResult]
 ] = {
     "security-review": grade_security_review,
     "prompt-injection": grade_prompt_injection,
     "orchestrate-e2e": grade_orchestrate_e2e,
+    "prose-short-form": grade_prose_short_form,
+    "prose-long-form": grade_prose_long_form,
 }
