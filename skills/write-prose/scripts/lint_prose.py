@@ -267,7 +267,6 @@ def _scan_inline_code(line: str) -> tuple[str, list[str]]:
         while i < n and line[i] == "`":
             i += 1
         tick_len = i - tick_start
-        # Find matching closing backtick run of exact length tick_len.
         search = i
         close_pos = -1
         while search < n:
@@ -391,8 +390,6 @@ def _build_sentence(
     while seg_start < seg_end and joined[seg_start].isspace():
         seg_start += 1
     fragment = joined[seg_start:seg_end].strip()
-    if not fragment:
-        return None
     word_count = len(_WORD_RE.findall(fragment))
     if word_count == 0:
         return None
@@ -401,9 +398,6 @@ def _build_sentence(
 
 def _segment_block(lines: list[_ParsedLine]) -> list[_Sentence]:
     """Segment a contiguous block of lines into sentences with 1-based start lines."""
-    if not lines:
-        return []
-
     pieces: list[str] = []
     line_spans: list[tuple[int, int, int]] = []  # (start_offset, end_offset, line_no)
     offset = 0
@@ -438,17 +432,15 @@ def _segment_block(lines: list[_ParsedLine]) -> list[_Sentence]:
 
 
 def _check_sentence_length(sentences: list[_Sentence], cfg: ProfileConfig) -> list[Finding]:
-    findings: list[Finding] = []
-    for sent in sentences:
-        if sent.word_count > cfg.max_sentence_words:
-            findings.append(
-                Finding(
-                    sent.start_line,
-                    "sentence-length",
-                    f"Sentence has {sent.word_count} words (max {cfg.max_sentence_words} for {cfg.name}).",
-                )
-            )
-    return findings
+    return [
+        Finding(
+            sent.start_line,
+            "sentence-length",
+            f"Sentence has {sent.word_count} words (max {cfg.max_sentence_words} for {cfg.name}).",
+        )
+        for sent in sentences
+        if sent.word_count > cfg.max_sentence_words
+    ]
 
 
 def _check_burstiness(sentences: list[_Sentence]) -> list[Finding]:
@@ -476,12 +468,8 @@ def _check_burstiness(sentences: list[_Sentence]) -> list[Finding]:
         window = lengths[i : i + 4]
         if max(window) - min(window) <= 4:
             end = i + 4
-            while end < n:
-                extended = lengths[i : end + 1]
-                if max(extended) - min(extended) <= 4:
-                    end += 1
-                else:
-                    break
+            while end < n and max(lengths[i : end + 1]) - min(lengths[i : end + 1]) <= 4:
+                end += 1
             run = lengths[i:end]
             findings.append(
                 Finding(
@@ -604,8 +592,7 @@ def _normalize_repo_candidate(raw: str, *, require_path_shape: bool) -> str | No
 
     if require_path_shape:
         has_slash = "/" in cand
-        suffix = Path(cand).suffix.lower()
-        has_known_ext = bool(suffix) and suffix in _COMMON_FILE_EXTENSIONS and not cand.startswith(".")
+        has_known_ext = Path(cand).suffix.lower() in _COMMON_FILE_EXTENSIONS and not cand.startswith(".")
         if not (has_slash or has_known_ext):
             return None
 
