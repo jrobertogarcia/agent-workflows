@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -24,7 +23,6 @@ from boot import (
 )
 from budgets import check_budgets, increment_loop_counter, record_dispatch, reset_budgets
 from checks import (
-    COMMITTING_STEPS,
     append_non_blocking_to_handover,
     check_non_committing_post_step,
     check_post_a1,
@@ -667,41 +665,13 @@ def _dispatch_initial_provisional(
         )
 
     if esc == "stacked":
-        req_first = req_path.read_text(encoding="utf-8").splitlines()[0] if req_path.is_file() else "stack"
-        candidate, conflict = _derive_unique_stack_name(req_first, state_root)
-        if conflict:
-            meta["pending_stack_name_for"] = "decompose"
-            _save_prov_meta(prov_dir, meta)
-            return _ask_human(
-                "Stack name",
-                f"Derived stack name {candidate!r} already exists. Provide a unique stack name.",
-                ["<stack-name>", "abandon"],
-                provisional_path=prov_dir,
-                phase="START",
-                unattended=unattended,
-            )
-        s_dir = _materialize_stack_from_provisional(
+        return _materialize_for_decompose(
             state_root,
             prov_dir,
-            candidate,
-            trunk=trunk,
-            phase="STACK_DECOMPOSITION",
-            unattended=unattended,
-            layers=[],
-            active_layer_index=None,
+            meta,
             worktree=worktree,
-            now=now,
-        )
-        return _emit_dispatch(
-            state_root,
-            step_id="decompose",
-            worktree=worktree,
-            report_path=s_dir / "reports" / "decompose.md",
             repo_root=repo_root,
-            stack_name=candidate,
-            phase="STACK_DECOMPOSITION",
             unattended=unattended,
-            inputs={"requirements": str(s_dir / "requirements.md")},
             now=now,
         )
 
@@ -769,8 +739,6 @@ def _finalize_fast_path_branch(
 
     trunk = meta.get("trunk") or _detect_trunk(worktree, None, git)
     vacuous_resolve = bool(meta.get("vacuous_resolve_failure"))
-    prov_plan = prov_dir / "plan.md"
-    prov_resolve = prov_dir / "resolve.md"
 
     br_res = create_branch(
         worktree,
