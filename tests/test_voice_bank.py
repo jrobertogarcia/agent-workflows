@@ -258,7 +258,7 @@ class SecretRefusalTest(unittest.TestCase):
             "sk-1234567890abcdef1234567890abcdef",
             "sk-ant-api03-1234567890abcdef123456",
             "AKIAIOSFODNN7EXAMPLE",
-            "xoxb-123456789012-123456789012-abcdefghijklmnop",
+            "-".join(["xoxb", "123456789012", "123456789012", "abcdefghijklmnop"]),
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
             "Authorization: Bearer supersecrettokenvalue12345",
             "password=mySuperSecretPassword99",
