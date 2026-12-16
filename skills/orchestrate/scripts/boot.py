@@ -44,6 +44,7 @@ def normalize_step_id(step_id: str | None) -> str | None:
         return None
     return LEGACY_STEP_MAP.get(step_id, step_id)
 
+
 IN_PROGRESS_MARKERS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD")
 
 GitRunner = Callable[[list[str], str | Path], subprocess.CompletedProcess[str]]
