@@ -1090,6 +1090,48 @@ class AgentInstallTests(SetupTestCase):
             self.assertEqual(parsed["description"], "Cold-read prose critic")
             self.assertEqual(parsed["developer_instructions"], "# Prose Critic\n\nBody text")
 
+    def test_link_installs_readonly_review_verifier_across_all_hosts(self):
+        self.requires_symlink_support()
+        self.add_skills()
+        self.add_agent(
+            name="review-verifier",
+            description="Adversarial review verifier",
+            body="# Review Verifier\n\nBody text\n",
+            tools=["Read", "Grep", "Glob"],
+        )
+        config = self.make_home()
+
+        self.link(config)
+
+        claude_path = self.agent_path(config, "claude", name="review-verifier")
+        claude_meta, _ = self.fs.load_frontmatter(claude_path)
+        self.assertEqual(claude_meta.get("tools"), ["Read", "Grep", "Glob"])
+        self.assertNotIn("model", claude_meta)
+
+        gemini_path = self.agent_path(config, "gemini", name="review-verifier") / "agent.md"
+        gemini_meta, _ = self.fs.load_frontmatter(gemini_path)
+        self.assertEqual(gemini_meta.get("tools"), ["read_file"])
+        self.assertNotIn("model", gemini_meta)
+
+        copilot_path = self.agent_path(config, "copilot", name="review-verifier")
+        copilot_content = copilot_path.read_text(encoding="utf-8")
+        self.assertIn("# source: agent-workflows", copilot_content)
+        self.assertNotIn("tools:", copilot_content)
+        self.assertNotIn("model:", copilot_content)
+        copilot_meta, copilot_body = self.fs.load_frontmatter(copilot_path)
+        self.assertEqual(copilot_meta.get("name"), "review-verifier")
+        self.assertEqual(copilot_body.strip(), "# Review Verifier\n\nBody text")
+
+        codex_path = self.agent_path(config, "codex", name="review-verifier")
+        codex_text = codex_path.read_text(encoding="utf-8")
+        self.assertIn("# source: agent-workflows", codex_text.splitlines()[:5])
+        if tomllib is not None:
+            parsed = tomllib.loads(codex_text)
+            self.assertEqual(set(parsed), {"name", "description", "developer_instructions"})
+            self.assertEqual(parsed["name"], "review-verifier")
+            self.assertEqual(parsed["description"], "Adversarial review verifier")
+            self.assertEqual(parsed["developer_instructions"], "# Review Verifier\n\nBody text")
+
     def test_gemini_agent_md_keeps_native_models_and_drops_others(self):
         for native in ("inherit", "flash_lite", "flash", "pro"):
             with self.subTest(model=native):
@@ -1421,35 +1463,44 @@ class ProjectCompilationTests(SetupTestCase):
 
         self.run_quiet(setup.compile_project, repo_skills, project, self.fs)
 
-        for skill_name in ("review-branch", "review-pr"):
-            for rule in (
-                project / ".cursor" / "rules" / f"{skill_name}.mdc",
-                project / ".windsurf" / "rules" / f"{skill_name}.md",
-            ):
-                with self.subTest(skill=skill_name, rule=rule.name):
-                    content = rule.read_text(encoding="utf-8")
-                    self.assertEqual(content.count("## Code Review Principles & Guidelines"), 1)
-                    self.assertIn("#### 3) Security", content)
-                    self.assertIn("#### 11) Change-Level Test Quality & Documentation", content)
-                    self.assertLess(
-                        content.index("## Verdict Rules"),
-                        content.index("## Code Review Principles & Guidelines"),
-                    )
+        for rule in (
+            project / ".cursor" / "rules" / "review-branch.mdc",
+            project / ".windsurf" / "rules" / "review-branch.md",
+        ):
+            with self.subTest(skill="review-branch", rule=rule.name):
+                content = rule.read_text(encoding="utf-8")
+                self.assertEqual(content.count("## Code Review Principles & Guidelines"), 1)
+                self.assertIn("#### 3) Security", content)
+                self.assertIn("#### 11) Change-Level Test Quality & Documentation", content)
+                self.assertLess(
+                    content.index("## Verdict Rules"),
+                    content.index("## Code Review Principles & Guidelines"),
+                )
+        self.assertFalse((project / ".cursor" / "rules" / "review-pr.mdc").exists())
+        self.assertFalse((project / ".windsurf" / "rules" / "review-pr.md").exists())
 
-    def test_compile_project_skips_orchestrate_and_cleans_its_old_rule(self):
+    def test_compile_project_skips_excluded_subagent_skills_and_cleans_old_rules(self):
         self.add_skill("skill-00")
         self.add_skill("orchestrate")
+        self.add_skill("review-pr")
         project = self.root / "project"
         project.mkdir()
-        old_rule = project / ".cursor" / "rules" / "orchestrate.mdc"
-        old_rule.parent.mkdir(parents=True)
-        old_rule.write_text("---\nsource: agent-workflows\n---\n", encoding="utf-8")
+        for rel in (
+            ".cursor/rules/orchestrate.mdc",
+            ".cursor/rules/review-pr.mdc",
+            ".windsurf/rules/review-pr.md",
+        ):
+            old_rule = project / rel
+            old_rule.parent.mkdir(parents=True, exist_ok=True)
+            old_rule.write_text("---\nsource: agent-workflows\n---\n", encoding="utf-8")
 
         self.run_quiet(setup.compile_project, self.skills_dir, project, self.fs)
 
         self.assertTrue((project / ".cursor" / "rules" / "skill-00.mdc").exists())
-        self.assertFalse(old_rule.exists())
+        self.assertFalse((project / ".cursor" / "rules" / "orchestrate.mdc").exists())
         self.assertFalse((project / ".windsurf" / "rules" / "orchestrate.md").exists())
+        self.assertFalse((project / ".cursor" / "rules" / "review-pr.mdc").exists())
+        self.assertFalse((project / ".windsurf" / "rules" / "review-pr.md").exists())
 
     def test_compile_project_refreshes_managed_rules(self):
         self.add_skill("skill-00", "Original description")

@@ -380,22 +380,22 @@ class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 setup.compile_project(SKILLS_DIR, project, fs)
 
-            for skill_name in ("create-pr", "review-pr"):
-                metadata, body = fs.load_frontmatter(SKILLS_DIR / skill_name / "SKILL.md")
-                first_heading = next(line for line in body.splitlines() if line.startswith("# "))
-                for rule_path in (
-                    project / ".cursor" / "rules" / f"{skill_name}.mdc",
-                    project / ".windsurf" / "rules" / f"{skill_name}.md",
-                ):
-                    with self.subTest(skill=skill_name, rule=rule_path.name):
-                        self.assertTrue(rule_path.is_file())
-                        content = rule_path.read_text(encoding="utf-8")
-                        self.assertIn(f'description: "{metadata["description"]}"', content)
-                        self.assertIn(first_heading, content)
-                        self.assertNotIn("# Write Prose", content)
-                        self.assertNotIn("Verbalized Sampling", content)
-                        if skill_name == "review-pr":
-                            self.assertIn("Sections 3 through 8 are conditional", content)
+            metadata, body = fs.load_frontmatter(SKILLS_DIR / "create-pr" / "SKILL.md")
+            first_heading = next(line for line in body.splitlines() if line.startswith("# "))
+            for rule_path in (
+                project / ".cursor" / "rules" / "create-pr.mdc",
+                project / ".windsurf" / "rules" / "create-pr.md",
+            ):
+                with self.subTest(skill="create-pr", rule=rule_path.name):
+                    self.assertTrue(rule_path.is_file())
+                    content = rule_path.read_text(encoding="utf-8")
+                    self.assertIn(f'description: "{metadata["description"]}"', content)
+                    self.assertIn(first_heading, content)
+                    self.assertNotIn("# Write Prose", content)
+                    self.assertNotIn("Verbalized Sampling", content)
+
+            self.assertFalse((project / ".cursor" / "rules" / "review-pr.mdc").exists())
+            self.assertFalse((project / ".windsurf" / "rules" / "review-pr.md").exists())
 
 
 if __name__ == "__main__":

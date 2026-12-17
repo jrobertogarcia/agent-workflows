@@ -1013,8 +1013,8 @@ def uninstall_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystem
             )
 
 
-# Not compiled into project rules: it needs subagents, which Cursor and Windsurf rules lack.
-PROJECT_EXCLUDED_SKILLS = {"orchestrate"}
+# Not compiled into project rules: these skills need subagents, which Cursor and Windsurf rules lack.
+PROJECT_EXCLUDED_SKILLS = {"orchestrate", "review-pr"}
 _SIBLING_DOC_RE = re.compile(r"`(\.\./[a-z0-9-]+/[A-Za-z0-9._-]+\.md)`")
 
 
