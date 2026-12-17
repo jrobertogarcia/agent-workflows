@@ -24,6 +24,7 @@ INVISIBLE_UNICODE_RE = re.compile(
 )
 
 MAX_REST_PR_FILES = 3000
+MAX_COMPARE_FILES = 300
 MAX_BLOB_BYTES = 2 * 1024 * 1024  # 2 MB cap for decoded blob text
 MAX_LOG_CHARS = 4000
 FAILING_CONCLUSIONS = frozenset({"failure", "timed_out", "action_required", "startup_failure"})
@@ -640,6 +641,15 @@ def compute_incremental_delta(
         for f in (data.get("files") or [])
         if isinstance(f, dict) and f.get("filename")
     ]
+    if len(compare_files) >= MAX_COMPARE_FILES:
+        return {
+            "mode": "fallback_full",
+            "reason": "compare_files_cap_reached",
+            "last_reviewed_sha": last_reviewed_sha,
+            "head_sha": head_sha,
+            "delta_files": sorted(pr_file_paths),
+            "excluded_merge_files": [],
+        }
     delta_files = sorted(path for path in compare_files if path in pr_file_paths)
     excluded_merge_files = sorted(
         path for path in compare_files if path not in pr_file_paths
@@ -654,10 +664,64 @@ def compute_incremental_delta(
     }
 
 
+def _sanitize_pr_metadata(
+    pr_meta: dict[str, Any],
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Sanitize PR title, body, and comments and wrap them in XML data tags."""
+    flags: list[dict[str, Any]] = []
+    raw_title = str(pr_meta.get("title") or "")
+    raw_body = str(pr_meta.get("body") or "")
+    clean_title, title_flags = sanitize_untrusted_text(raw_title, "title")
+    clean_body, body_flags = sanitize_untrusted_text(raw_body, "body")
+    flags.extend(title_flags)
+    flags.extend(body_flags)
+
+    clean_comments: list[str] = []
+    for idx, comment in enumerate(pr_meta.get("comments") or []):
+        if not isinstance(comment, dict):
+            continue
+        c_body = str(comment.get("body") or "")
+        cleaned, c_flags = sanitize_untrusted_text(c_body, f"comments[{idx}]")
+        flags.extend(c_flags)
+        clean_comments.append(cleaned)
+
+    metadata_xml = {
+        "title": wrap_untrusted_xml("untrusted_pr_title", clean_title),
+        "body": wrap_untrusted_xml("untrusted_pr_body", clean_body),
+        "comments": wrap_untrusted_xml(
+            "untrusted_pr_comments", "\n---\n".join(clean_comments)
+        ),
+    }
+    return metadata_xml, flags
+
+
+def fetch_pr_metadata_xml(
+    repo: str,
+    pr: int,
+    runner: RunnerFn = _default_runner,
+) -> dict[str, Any]:
+    """Fetch and sanitize PR title, body, and comments for post-diff reconciliation."""
+    validate_repo(repo)
+    validate_pr_number(pr)
+    pr_meta, err = _gh_json(
+        ["pr", "view", str(pr), "-R", repo, "--json", "title,body,comments"], runner
+    )
+    if err is not None or not isinstance(pr_meta, dict):
+        raise TriageError(f"Failed to fetch PR metadata for {repo}#{pr}: {err}")
+    metadata_xml, flags = _sanitize_pr_metadata(pr_meta)
+    return {
+        "repo": repo,
+        "pr": pr,
+        "security_flags": flags,
+        "sanitized_metadata_xml": metadata_xml,
+    }
+
+
 def triage_pr(
     repo: str,
     pr: int,
     last_reviewed_sha: str | None = None,
+    include_metadata: bool = False,
     runner: RunnerFn = _default_runner,
 ) -> dict[str, Any]:
     """Run full read-only PR triage and return a structured JSON-serializable dict."""
@@ -741,21 +805,8 @@ def triage_pr(
             }
         )
 
-    raw_title = str(pr_meta.get("title") or "")
-    raw_body = str(pr_meta.get("body") or "")
-    clean_title, title_flags = sanitize_untrusted_text(raw_title, "title")
-    clean_body, body_flags = sanitize_untrusted_text(raw_body, "body")
-    security_flags.extend(title_flags)
-    security_flags.extend(body_flags)
-
-    clean_comments: list[str] = []
-    for idx, comment in enumerate(pr_meta.get("comments") or []):
-        if not isinstance(comment, dict):
-            continue
-        c_body = str(comment.get("body") or "")
-        cleaned, c_flags = sanitize_untrusted_text(c_body, f"comments[{idx}]")
-        security_flags.extend(c_flags)
-        clean_comments.append(cleaned)
+    metadata_xml, metadata_flags = _sanitize_pr_metadata(pr_meta)
+    security_flags.extend(metadata_flags)
 
     base_guidance, guidance_gaps = (
         fetch_base_guidance(repo, base_ref, runner=runner) if base_ref else ({}, [])
@@ -776,7 +827,7 @@ def triage_pr(
         repo, effective_last_sha, head_sha, pr_file_paths, runner=runner
     )
 
-    return {
+    report: dict[str, Any] = {
         "repo": repo,
         "pr": pr,
         "head_ref_name": pr_meta.get("headRefName"),
@@ -801,14 +852,10 @@ def triage_pr(
         "verification_gaps": verification_gaps,
         "incremental": incremental,
         "ci": ci_context,
-        "sanitized_metadata_xml": {
-            "title": wrap_untrusted_xml("untrusted_pr_title", clean_title),
-            "body": wrap_untrusted_xml("untrusted_pr_body", clean_body),
-            "comments": wrap_untrusted_xml(
-                "untrusted_pr_comments", "\n---\n".join(clean_comments)
-            ),
-        },
     }
+    if include_metadata:
+        report["sanitized_metadata_xml"] = metadata_xml
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -822,6 +869,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional prior reviewed commit SHA for merge-safe incremental delta",
     )
+    metadata_group = parser.add_mutually_exclusive_group()
+    metadata_group.add_argument(
+        "--include-metadata",
+        action="store_true",
+        help="Include sanitized PR title, body, and comments XML in full triage output",
+    )
+    metadata_group.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help="Fetch only sanitized PR title, body, and comments XML (for post-diff reconciliation)",
+    )
     parser.add_argument(
         "--format",
         choices=("json",),
@@ -830,11 +888,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        report = triage_pr(
-            repo=args.repo,
-            pr=args.pr,
-            last_reviewed_sha=args.last_reviewed_sha,
-        )
+        if args.metadata_only:
+            report = fetch_pr_metadata_xml(repo=args.repo, pr=args.pr)
+        else:
+            report = triage_pr(
+                repo=args.repo,
+                pr=args.pr,
+                last_reviewed_sha=args.last_reviewed_sha,
+                include_metadata=args.include_metadata,
+            )
     except (ValueError, TriageError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

@@ -232,6 +232,29 @@ class BaseGuidanceIncrementalAndCiTests(unittest.TestCase):
         self.assertEqual(unchanged["mode"], "unchanged")
         self.assertEqual(unchanged["delta_files"], [])
 
+    def test_incremental_delta_falls_back_when_compare_hits_300_file_cap(self) -> None:
+        base_sha = "1" * 40
+        head_sha = "2" * 40
+        pr_files = {"app/feature.py", "tests/test_feature.py"}
+
+        def capped_runner(_cmd: list[str], _timeout: int):
+            return _proc(
+                stdout=json.dumps(
+                    {
+                        "status": "ahead",
+                        "files": [{"filename": f"main_change_{i}.py"} for i in range(300)],
+                    }
+                )
+            )
+
+        inc = triage_pr.compute_incremental_delta(
+            "org/repo", base_sha, head_sha, pr_files, runner=capped_runner
+        )
+        self.assertEqual(inc["mode"], "fallback_full")
+        self.assertEqual(inc["reason"], "compare_files_cap_reached")
+        self.assertEqual(inc["delta_files"], sorted(pr_files))
+        self.assertEqual(inc["excluded_merge_files"], [])
+
     def test_ci_context_fetches_annotations_and_records_log_gap(self) -> None:
         head_sha = "3" * 40
 
@@ -394,9 +417,29 @@ class EndToEndTriageTests(unittest.TestCase):
         self.assertTrue(
             {"modified_guidance_files", "invisible_unicode", "hidden_html_comment"} <= flag_kinds
         )
-        self.assertIn("&lt;/untrusted_pr_body", report["sanitized_metadata_xml"]["body"])
+        self.assertNotIn("sanitized_metadata_xml", report)
         gap_kinds = {g["kind"] for g in report["verification_gaps"]}
         self.assertIn("missing_or_truncated_patch", gap_kinds)
+
+        report_with_meta = triage_pr.triage_pr(
+            "org/repo", 7, include_metadata=True, runner=runner
+        )
+        self.assertIn("&lt;/untrusted_pr_body", report_with_meta["sanitized_metadata_xml"]["body"])
+
+        meta_only_cmds: list[list[str]] = []
+
+        def meta_only_runner(cmd: list[str], timeout: int):
+            meta_only_cmds.append(cmd)
+            return runner(cmd, timeout)
+
+        meta_only = triage_pr.fetch_pr_metadata_xml("org/repo", 7, runner=meta_only_runner)
+        self.assertEqual(len(meta_only_cmds), 1)
+        self.assertEqual(meta_only_cmds[0][:3], ["gh", "pr", "view"])
+        self.assertIn("&lt;/untrusted_pr_body", meta_only["sanitized_metadata_xml"]["body"])
+        self.assertEqual(
+            {f["kind"] for f in meta_only["security_flags"]},
+            {"invisible_unicode", "hidden_html_comment"},
+        )
 
         err_buf = io.StringIO()
         with contextlib.redirect_stderr(err_buf):

@@ -116,6 +116,7 @@ class ReviewSkillsContractTests(unittest.TestCase):
         self.assertIn("repos/<owner>/<repo>/contents/<path>?ref=<headRefOid>", text)
         for marker in (
             "scripts/triage_pr.py",
+            "--metadata-only",
             "modified_guidance_files[]",
             "Diff-and-tests-first",
             "review-verifier",
