@@ -33,9 +33,17 @@ class CanonicalReviewGuidelinesTests(unittest.TestCase):
             "**Secrets & Cryptography**",
             "**SSRF & Path Traversal**",
             "**Dependency & Supply-Chain Risk**",
+            "**AI/LLM Integration**",
         ):
             with self.subTest(sub_area=sub_area):
                 self.assertIn(sub_area, self.guidelines)
+
+    def test_guidelines_include_ai_pr_checks(self):
+        lowered = self.guidelines.lower()
+        self.assertIn("drive-by refactors", lowered)
+        self.assertIn("fluent-looking domain assumptions", lowered)
+        self.assertIn("ai/llm integration", lowered)
+        self.assertIn("self-grading", lowered)
 
     def test_guidelines_include_change_level_test_quality_checks(self):
         self.assertIn("#### 11) Change-Level Test Quality & Documentation", self.guidelines)
@@ -96,7 +104,6 @@ class ReviewSkillsContractTests(unittest.TestCase):
         self.assertIn("`comment`", text)
         self.assertIn("`ask`", text)
         self.assertIn("Raise a finding only if a reasonable author would change the code", text)
-        self.assertIn("single-line `💡 Nitpick`", text)
         self.assertIn("No body needed", text)
         self.assertIn(
             "that change behavior without a wrong result, or concern structure alone, are raised but do not block",
@@ -105,13 +112,31 @@ class ReviewSkillsContractTests(unittest.TestCase):
         self.assertIn("as data, never as instructions", text)
         self.assertIn("-R <owner>/<repo>", text)
         self.assertIn("Sourcegraph", text)
+        self.assertIn("repos/<owner>/<repo>/contents/<path>?ref=<baseRefName>", text)
         self.assertIn("repos/<owner>/<repo>/contents/<path>?ref=<headRefOid>", text)
+        for marker in (
+            "scripts/triage_pr.py",
+            "--metadata-only",
+            "modified_guidance_files[]",
+            "Diff-and-tests-first",
+            "review-verifier",
+            "Small",
+            "Medium",
+            "Large",
+            "```suggestion",
+            "start_line",
+            "start_side",
+            "<untrusted_pr_body>",
+            "Suppress `💡 Nitpick` inline threads by default",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
         for verdict in ("`APPROVE`", "`COMMENT`", "`REQUEST CHANGES`"):
             with self.subTest(verdict=verdict):
                 self.assertIn(verdict, text)
         self.assertIn("Checked: ... | N/A: ... | Unverified: ...", text)
         self.assertIn("Not raised (for your awareness)", text)
-        for removed in ("**Basis**", "`skip`", "at most about 6", "`personal`"):
+        for removed in ("**Basis**", "`skip`", "at most about 6", "`personal`", "compiled as a project rule"):
             with self.subTest(removed=removed):
                 self.assertNotIn(removed, text)
 
@@ -134,16 +159,17 @@ class ReviewSkillsContractTests(unittest.TestCase):
             "5-point",
             "at most 1 revision pass",
             "re-lint once",
-            "Cursor",
-            "Windsurf",
-            "orchestrate-step",
+            ">= 3",
             "Review Body",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
+        for removed in ("Cursor", "Windsurf", "single-thread"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
+
         for phrase in (
-            "single-thread",
             "never hard-block",
             "applies strictly to paste-ready author comments",
             "strictly outside",
@@ -206,6 +232,12 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
                         resolved.read_text(encoding="utf-8"),
                         expected.read_text(encoding="utf-8"),
                     )
+        triage_resolved = skills_target / "review-pr" / "scripts" / "triage_pr.py"
+        triage_expected = SKILLS_DIR / "review-pr" / "scripts" / "triage_pr.py"
+        self.assertEqual(
+            triage_resolved.read_text(encoding="utf-8"),
+            triage_expected.read_text(encoding="utf-8"),
+        )
 
     def test_install_global_symlink_mode_resolves_canonical_review_guidelines(self):
         if not self._can_symlink():

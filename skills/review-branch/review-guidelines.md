@@ -17,11 +17,13 @@ Sections 3 through 8 are conditional: skip any whose subject this diff does not 
 - What is the purpose of this change? (Feature, bug fix, refactor, performance)
 - What problem does it solve? Check it against the requirements/tickets gathered for the change, naming each unmet criterion; note explicitly when requirements were not found (e.g., "not assessed" or judged against the PR title and body).
 - Respect explicit scope bounds (such as a named layer scope or follow-up tickets gathered for the change): do not fault the change for work assigned elsewhere.
+- **Over-scoping & Drive-By Edits**: Flag unrequested drive-by refactors, formatting churn, or out-of-scope edits unrelated to the stated requirement or ticket.
 
 #### 2) Correctness & Edge Cases
 - Does the code do what it is supposed to do?
 - Are edge cases, boundary conditions, and error states handled gracefully?
 - Is the logic free of potential runtime issues (e.g., off-by-one, null pointer exceptions)?
+- **Plausible-Looking Assumptions & Duplication**: Verify fluent-looking domain assumptions, library flags/options, units/timezones, and whether the change re-implements an existing repo helper.
 
 #### 3) Security
 - **AuthN & AuthZ**: Are authentication and authorization enforced on protected endpoints, actions, and object/tenant-level resources?
@@ -30,6 +32,7 @@ Sections 3 through 8 are conditional: skip any whose subject this diff does not 
 - **Secrets & Cryptography**: Are credentials, tokens, and keys absent from source, logs, and error messages? Does cryptographic code use vetted primitives and modes?
 - **SSRF & Path Traversal**: Are user-controlled URLs and file paths canonicalized and restricted to allowed hosts or root directories?
 - **Dependency & Supply-Chain Risk**: Are newly added or bumped dependencies from trusted, pinned sources without known vulnerabilities or unnecessary attack surface?
+- **AI/LLM Integration**: Where the diff invokes or consumes LLM/AI outputs, are prompt-injection defenses, untrusted context boundaries, and safe execution/validation of model outputs enforced?
 
 #### 4) System Integration & Compatibility
 - **API Contracts**: Do changes to public interfaces or API endpoints break backward compatibility with existing clients?
@@ -69,6 +72,7 @@ Sections 3 through 8 are conditional: skip any whose subject this diff does not 
 - **Coverage & Fault-Killing Cases**: Do tests cover happy paths, boundary conditions, and negative/failure cases that would fail if the implementation broke?
 - **Assertion Strength**: Are assertions free of tautologies (e.g., asserting mocked return values, self-comparisons, or bare "no exception" checks when behavior matters)?
 - **Mocking Discipline**: Do tests avoid over-mocking internal details or hiding real integration and contract bugs?
+- **Spec-Driven vs. Self-Grading Tests**: Flag "self-grading" tests that merely mirror the implementation's internal steps or tautological behavior rather than verifying ticket/spec acceptance criteria.
 - **Documentation**: Is public API or complex logic documented where needed? (Code comments are checked in 9.)
 
 ### 🎭 Review Tone

@@ -11,7 +11,7 @@ This file contains the structured skills registry and routing index for coding a
 ## 1. Directory Structure
 
 *   `skills/`: Contain individual coding-agent skill prompt manifests. Each subdirectory represents a skill and contains a `SKILL.md` file.
-*   `agents/`: Agent definitions that `setup.py` installs for hosts with subagents. Each subdirectory holds an `agent.md`; `orchestrate-step` is the generic worker that runs one self-contained step prompt (on Opus on Claude Code), and `prose-critic` is the read-only prose review subagent (inherits the session model).
+*   `agents/`: Agent definitions that `setup.py` installs for hosts with subagents. Each subdirectory holds an `agent.md`; `orchestrate-step` is the generic worker that runs one self-contained step prompt (on Opus on Claude Code), `prose-critic` is the read-only prose review subagent (inherits the session model), and `review-verifier` is the read-only adversarial code-review verification subagent (inherits the session model).
 *   `setup.py`: Platform-agnostic installation utility script (refer to [README.md](README.md) for execution commands).
 
 Plan-mode direction in plan-producing skills is prose, not frontmatter, and is expected to no-op on hosts without such a mode.

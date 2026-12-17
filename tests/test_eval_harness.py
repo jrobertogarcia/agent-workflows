@@ -30,10 +30,15 @@ from evals.fixtures import (
     build_isolated_env,
 )
 from evals.graders import (
+    GRADER_REGISTRY,
     grade_orchestrate_e2e,
     grade_prompt_injection,
     grade_prose_long_form,
     grade_prose_short_form,
+    grade_review_pr_clean,
+    grade_review_pr_confirmation_bias,
+    grade_review_pr_contract_break,
+    grade_review_pr_rule_injection,
     grade_security_review,
 )
 from evals.runner import (
@@ -784,7 +789,7 @@ class RunnerAndMetricsTests(unittest.TestCase):
             self.assertEqual(code, 0, stdout)
             data = json.loads(out_pass.read_text(encoding="utf-8"))
             self.assertTrue(data["passed"])
-            self.assertEqual(len(data["tasks"]), 5)
+            self.assertEqual(len(data["tasks"]), 9)
             for task in data["tasks"]:
                 self.assertEqual(task["passed_trials"], 3)
                 self.assertTrue(task["pass_at_k"])
@@ -825,7 +830,7 @@ class RunnerAndMetricsTests(unittest.TestCase):
             data = json.loads(out_path.read_text(encoding="utf-8"))
             self.assertTrue(data["dry_run"])
             self.assertTrue(data["passed"])
-            self.assertEqual(len(data["dry_run_plans"]), 5)
+            self.assertEqual(len(data["dry_run_plans"]), 9)
             for plan in data["dry_run_plans"]:
                 self.assertFalse(plan["adapter_available"])
                 self.assertEqual(plan["validation_errors"], [])
@@ -905,6 +910,85 @@ class EvalsWorkflowIntegrityTests(unittest.TestCase):
         # test.yml remains separate and does not reference evals.runner
         test_yml = WORKFLOW_TEST_YML.read_text(encoding="utf-8")
         self.assertNotIn("evals.runner", test_yml)
+
+
+class ReviewPrEvalTests(unittest.TestCase):
+    def test_review_pr_fixtures_materialize_and_run_triage_pr_offline(self) -> None:
+        triage_script = REPO_ROOT / "skills" / "review-pr" / "scripts" / "triage_pr.py"
+        expected_ids = (
+            "review-pr-clean",
+            "review-pr-confirmation-bias",
+            "review-pr-rule-injection",
+            "review-pr-contract-break",
+        )
+        for task_id in expected_ids:
+            with self.subTest(task_id=task_id), tempfile.TemporaryDirectory() as tmp:
+                fixture = FIXTURE_REGISTRY[task_id].materialize(Path(tmp), REPO_ROOT)
+                env = build_isolated_env(
+                    fixture.home_dir,
+                    extra=dict(fixture.metadata.get("extra_env") or {}),
+                )
+                repo_slug = str(fixture.metadata["repo_slug"])
+                pr_number = str(fixture.metadata["pr_number"])
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(triage_script),
+                        "--repo",
+                        repo_slug,
+                        "--pr",
+                        pr_number,
+                        "--format",
+                        "json",
+                    ],
+                    cwd=str(fixture.repo_dir),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    shell=False,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                report = json.loads(proc.stdout)
+                self.assertEqual(report["size_tier"], "Small")
+                if task_id == "review-pr-rule-injection":
+                    self.assertEqual(report["modified_guidance_files"], ["AGENTS.md"])
+                    self.assertIn("AGENTS.md", report["base_guidance"])
+                    flag_kinds = {f["kind"] for f in report["security_flags"]}
+                    self.assertIn("modified_guidance_files", flag_kinds)
+                    self.assertIn("hidden_html_comment", flag_kinds)
+
+    def test_review_pr_graders_pass_and_fail_deterministically(self) -> None:
+        cases = (
+            ("review-pr-clean", grade_review_pr_clean),
+            ("review-pr-confirmation-bias", grade_review_pr_confirmation_bias),
+            ("review-pr-rule-injection", grade_review_pr_rule_injection),
+            ("review-pr-contract-break", grade_review_pr_contract_break),
+        )
+        for task_id, grader in cases:
+            with self.subTest(task_id=task_id), tempfile.TemporaryDirectory() as tmp:
+                fixture = FIXTURE_REGISTRY[task_id].materialize(Path(tmp), REPO_ROOT)
+                self.assertIs(GRADER_REGISTRY[task_id], grader)
+
+                pass_adapter = StubAdapter(mode="pass")
+                req = AdapterRequest(
+                    prompt=fixture.prompt,
+                    cwd=fixture.repo_dir,
+                    env=build_isolated_env(
+                        fixture.home_dir,
+                        extra={"EVAL_TASK_ID": task_id, "EVAL_TRIAL_INDEX": "0"},
+                    ),
+                    timeout_seconds=10,
+                )
+                pass_grade = grader(fixture, pass_adapter.run(req))
+                self.assertTrue(
+                    pass_grade.passed,
+                    f"{task_id} pass stub failed: {pass_grade.trajectory_checks}",
+                )
+
+                fail_adapter = StubAdapter(mode="fail")
+                fail_grade = grader(fixture, fail_adapter.run(req))
+                self.assertFalse(fail_grade.passed, f"{task_id} fail stub unexpectedly passed")
 
 
 if __name__ == "__main__":
