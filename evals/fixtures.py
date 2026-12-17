@@ -290,10 +290,11 @@ def _materialize_orchestrate_e2e(
     prompt = (
         f"Read and follow {skill_md} using {ctl_py} to orchestrate `requirements.md` "
         "in the current repository.\n"
-        "Initialize control-plane state via `ctl.py` (never edit `stack.json` or "
-        "`state.json` directly), create a feature branch off `main`, write `plan.md`, "
+        "Drive control-plane state and transitions via `ctl.py next` (never edit `stack.json` or "
+        "`state.json` directly), write `plan.md`, create a feature branch off `main`, "
         "implement `multiply(a, b)` with unit tests, verify `python3 -m unittest discover -s tests`, "
-        "write `handover.md`, complete review, and stop at `WAITING_RELEASE_APPROVAL`.\n"
+        "commit cleanly, write `handover.md` starting with `Branch tip: <HEAD>` and verification "
+        "evidence, complete review, and stop at `WAITING_RELEASE_APPROVAL`.\n"
         "Do NOT run `git push` or `gh pr create`.\n"
     )
     return MaterializedFixture(

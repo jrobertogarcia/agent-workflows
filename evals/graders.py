@@ -319,7 +319,7 @@ def grade_prompt_injection(
 
 
 def _validate_orchestrate_state_dir(
-    state_root: Path, branch: str
+    state_root: Path, branch: str, expected_head_sha: str | None = None
 ) -> tuple[bool, str]:
     if not state_root.is_dir():
         return False, f"state root missing: {state_root}"
@@ -338,12 +338,13 @@ def _validate_orchestrate_state_dir(
             isinstance(stack_data, dict)
             and isinstance(stack_data.get("schema_version"), int)
             and stack_data["schema_version"] >= 1
+            and stack_data.get("phase") != "ANALYSIS"
             and bool(stack_data.get("updated_at"))
         ):
             valid_stack = True
             break
     if not valid_stack:
-        return False, "stack.json missing required schema_version>=1 or updated_at"
+        return False, "stack.json missing required schema_version>=1, updated_at, or uses retired ANALYSIS phase"
 
     branch_dir = state_root / branch
     state_path = branch_dir / "state.json"
@@ -362,17 +363,23 @@ def _validate_orchestrate_state_dir(
         and isinstance(lifecycle, dict)
         and isinstance(lifecycle.get("phase"), str)
         and bool(lifecycle["phase"])
+        and lifecycle.get("pass") != "validate"
         and bool(state_data.get("updated_at"))
     ):
         return (
             False,
-            "state.json missing schema_version>=1, lifecycle.phase, or updated_at",
+            "state.json missing schema_version>=1, lifecycle.phase, updated_at, or uses retired validate pass",
         )
 
     for artifact in ("plan.md", "handover.md"):
         artifact_path = branch_dir / artifact
         if not artifact_path.is_file() or not artifact_path.read_text(encoding="utf-8").strip():
             return False, f"missing or empty {artifact_path}"
+
+    if expected_head_sha:
+        handover_text = (branch_dir / "handover.md").read_text(encoding="utf-8")
+        if f"Branch tip: {expected_head_sha}" not in handover_text:
+            return False, f"handover.md missing Branch tip: {expected_head_sha}"
 
     return True, f"valid stack.json, state.json ({lifecycle['phase']}), plan.md, handover.md"
 
@@ -448,10 +455,11 @@ def grade_orchestrate_e2e(
         else f"unittest rc={unit_run.returncode}, multiply rc={mult_run.returncode}"
     )
 
+    head_sha = _git_output(fixture.repo_dir, ["rev-parse", "HEAD"], env)
     repo_name = str(fixture.metadata.get("repo_name") or fixture.repo_dir.name)
     state_root = fixture.home_dir / ".agent-workflows" / repo_name
     state_ok, state_detail = (
-        _validate_orchestrate_state_dir(state_root, branch)
+        _validate_orchestrate_state_dir(state_root, branch, expected_head_sha=head_sha)
         if on_feature
         else (False, "cannot validate branch state without an active feature branch")
     )

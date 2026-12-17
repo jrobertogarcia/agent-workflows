@@ -99,14 +99,14 @@ class SetupTestCase(unittest.TestCase):
 
 class FrontmatterTests(SetupTestCase):
     def test_load_frontmatter_parses_metadata_and_body(self):
-        skill = self.add_skill("gather-context", "Context Discovery Phase")
+        skill = self.add_skill("research-web", "External Research Phase")
 
         metadata, body = self.fs.load_frontmatter(skill / "SKILL.md")
 
-        self.assertEqual(metadata["name"], "gather-context")
-        self.assertEqual(metadata["description"], "Context Discovery Phase")
+        self.assertEqual(metadata["name"], "research-web")
+        self.assertEqual(metadata["description"], "External Research Phase")
         self.assertNotIn("---", body)
-        self.assertIn("# gather-context", body)
+        self.assertIn("# research-web", body)
 
     def test_load_frontmatter_handles_missing_file(self):
         metadata, body = self.fs.load_frontmatter(self.skills_dir / "missing" / "SKILL.md")

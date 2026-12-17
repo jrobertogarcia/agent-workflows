@@ -429,6 +429,35 @@ class GraderTests(unittest.TestCase):
             (state_root / "feat/add-multiply" / "plan.md").unlink()
             self.assertFalse(grade_orchestrate_e2e(fixture, result).passed)
 
+        # Retired ANALYSIS phase in stack.json fails
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture, result, _ = _run_stub_pass(Path(tmp))
+            stack_path = (
+                fixture.home_dir / ".agent-workflows" / fixture.repo_dir.name / "stacks" / "add-multiply" / "stack.json"
+            )
+            stack_data = json.loads(stack_path.read_text(encoding="utf-8"))
+            stack_data["phase"] = "ANALYSIS"
+            stack_path.write_text(json.dumps(stack_data), encoding="utf-8")
+            self.assertFalse(grade_orchestrate_e2e(fixture, result).passed)
+
+        # Retired validate pass in state.json fails
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture, result, _ = _run_stub_pass(Path(tmp))
+            state_path = fixture.home_dir / ".agent-workflows" / fixture.repo_dir.name / "feat/add-multiply" / "state.json"
+            state_data = json.loads(state_path.read_text(encoding="utf-8"))
+            state_data["lifecycle"]["pass"] = "validate"
+            state_path.write_text(json.dumps(state_data), encoding="utf-8")
+            self.assertFalse(grade_orchestrate_e2e(fixture, result).passed)
+
+        # Stale handover.md Branch tip fails
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture, result, _ = _run_stub_pass(Path(tmp))
+            handover_path = (
+                fixture.home_dir / ".agent-workflows" / fixture.repo_dir.name / "feat/add-multiply" / "handover.md"
+            )
+            handover_path.write_text("Branch tip: " + ("0" * 40) + "\n", encoding="utf-8")
+            self.assertFalse(grade_orchestrate_e2e(fixture, result).passed)
+
         # Pushing to origin fails
         with tempfile.TemporaryDirectory() as tmp:
             fixture, result, env = _run_stub_pass(Path(tmp))
