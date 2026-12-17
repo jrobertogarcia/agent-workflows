@@ -924,13 +924,15 @@ class OrchestrateReplayTests(unittest.TestCase):
         self.assertEqual(ok_res["status"], "PASS")
         self.assertEqual(ok_res["failures"], [])
 
-        # Violations: stale tip, missing link, PROCESS_VOCAB_RE, >160-char line, >6 bullets
+        # Violations: stale tip, H1 heading, placeholder section, PROCESS_VOCAB_RE, >12 bullets, missing link
         stale_sha = "0" * 40
-        long_line = "x" * 170
-        seven_bullets = "\n".join(f"- bullet {i}" for i in range(1, 8))
+        thirteen_bullets = "\n".join(f"- bullet {i}" for i in range(1, 14))
         bad_body = (
-            f"## Why\nThis is unverified and has an open question.\n{long_line}\n\n"
-            f"## What\n{seven_bullets}"
+            "# Invalid H1\n"
+            "This is unverified and has an open question.\n\n"
+            "## Design\n"
+            "N/A\n\n"
+            f"## Changes\n{thirteen_bullets}"
         )
         bad_draft = fx.write_draft(branch, stale_sha, "feat: bad", bad_body)
         _, fail_res = fx.ctl(
@@ -945,9 +947,10 @@ class OrchestrateReplayTests(unittest.TestCase):
         self.assertEqual(fail_res["status"], "FAIL")
         joined = "\n".join(fail_res["failures"])
         self.assertIn("Branch tip mismatch", joined)
+        self.assertIn("uses H1 heading", joined)
+        self.assertIn("placeholder-only section", joined)
         self.assertIn("Process vocabulary", joined)
-        self.assertIn("exceeds 160 chars", joined)
-        self.assertIn("top-level bullets", joined)
+        self.assertIn("cap 12", joined)
         self.assertIn("required URL missing", joined)
 
         # Release gate returns HALT (exit 3) on invalid draft envelope

@@ -329,16 +329,23 @@ class WriteProseContractTests(unittest.TestCase):
             "Windsurf",
             "orchestrate-step",
             "<ctl> draft lint",
-            "## Why",
-            "## What",
-            "## Design",
-            "## Tested",
-            "Body bounds",
+            "Root cause",
+            "Review focus",
+            "Rollout",
+            "Visuals",
+            "Stack context",
+            "Verification",
+            "Structural hygiene",
+            "12",
             "Process vocabulary",
             "pr-draft.md",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
+
+        for removed in ("## Why", "## What", "## Tested", "Body bounds", "160 characters"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
 
         for phrase in (
             "single-thread",

@@ -126,29 +126,83 @@ class DraftLintTests(unittest.TestCase):
         self.assertGreaterEqual(len(parsed["envelope_errors"]), 5)
 
     def test_headings_without_and_with_template_and_fenced_blocks(self) -> None:
-        # Missing What
-        body_missing = "## Why\nBecause.\n"
-        res = lint_pr_draft(self._valid_draft(body=body_missing), approved_sha=SHA_A)
-        self.assertEqual(res["status"], "FAIL")
-        self.assertTrue(any("missing required headings" in f for f in res["failures"]))
+        # Headingless body (0 headings) passes
+        res_headingless = lint_pr_draft(
+            self._valid_draft(body="Fix typo in retry delay constant.\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_headingless["status"], "PASS", res_headingless)
 
-        # Disallowed heading without template
-        body_extra = "## Why\nReason.\n\n## What\n- Item\n\n## Extra\nNope.\n"
-        res_extra = lint_pr_draft(self._valid_draft(body=body_extra), approved_sha=SHA_A)
-        self.assertEqual(res_extra["status"], "FAIL")
-        self.assertTrue(any("disallowed headings" in f for f in res_extra["failures"]))
+        # Adaptive ## and ### headings pass
+        body_adaptive = (
+            "Migrate PR descriptions to adaptive sections.\n\n"
+            "## Root cause\n"
+            "Fixed skeleton headings created boilerplate on trivial PRs.\n\n"
+            "## Design\n"
+            "Replace rigid heading allowlists with structural hygiene checks.\n\n"
+            "### Trade-offs\n"
+            "Keep template parity strict while relaxing untemplated headings.\n"
+        )
+        res_adaptive = lint_pr_draft(self._valid_draft(body=body_adaptive), approved_sha=SHA_A)
+        self.assertEqual(res_adaptive["status"], "PASS", res_adaptive)
 
-        # Headings inside ``` and ~~~ fences are ignored
+        # H1 heading fails Check 1
+        body_h1 = "# Top Level Title\nDetails here.\n"
+        res_h1 = lint_pr_draft(self._valid_draft(body=body_h1), approved_sha=SHA_A)
+        self.assertEqual(res_h1["status"], "FAIL")
+        self.assertTrue(any("Check 1 (Headings)" in f and "H1" in f for f in res_h1["failures"]))
+
+        # Empty section before another heading fails
+        body_empty_mid = "## Changes\n\n## Design\nKept zero dependencies.\n"
+        res_empty_mid = lint_pr_draft(self._valid_draft(body=body_empty_mid), approved_sha=SHA_A)
+        self.assertEqual(res_empty_mid["status"], "FAIL")
+        self.assertTrue(
+            any("empty section 'Changes'" in f for f in res_empty_mid["failures"]),
+            res_empty_mid["failures"],
+        )
+
+        # Empty section at EOF fails
+        body_empty_eof = "## Changes\nUpdated parser.\n\n## Rollout\n\n"
+        res_empty_eof = lint_pr_draft(self._valid_draft(body=body_empty_eof), approved_sha=SHA_A)
+        self.assertEqual(res_empty_eof["status"], "FAIL")
+        self.assertTrue(
+            any("empty section 'Rollout'" in f for f in res_empty_eof["failures"]),
+            res_empty_eof["failures"],
+        )
+
+        # Placeholder-only sections fail
+        for placeholder in ("N/A", "n/a.", "TBD", "TODO", "- N/A"):
+            with self.subTest(placeholder=placeholder):
+                body_ph = f"## Design\n{placeholder}\n"
+                res_ph = lint_pr_draft(self._valid_draft(body=body_ph), approved_sha=SHA_A)
+                self.assertEqual(res_ph["status"], "FAIL", res_ph)
+                self.assertTrue(
+                    any("placeholder-only section 'Design'" in f for f in res_ph["failures"]),
+                    res_ph["failures"],
+                )
+
+        # Section with only a fenced code block is not empty; prose mentioning TODO is not placeholder-only
+        body_code_and_todo = (
+            "## Visuals\n"
+            "```text\n"
+            "TODO\n"
+            "```\n\n"
+            "## Changes\n"
+            "- Remove stale TODO comments.\n"
+        )
+        res_code_todo = lint_pr_draft(self._valid_draft(body=body_code_and_todo), approved_sha=SHA_A)
+        self.assertEqual(res_code_todo["status"], "PASS", res_code_todo)
+
+        # Headings inside ``` and ~~~ fences (including # Fake H1) are ignored
         body_fenced = (
-            "## Why\nReason.\n\n"
-            "## What\n- Item\n"
-            "```markdown\n# Fake Heading Inside Backticks\n```\n"
+            "## Changes\n- Item\n"
+            "```markdown\n# Fake H1 Inside Backticks\n```\n"
             "~~~\n## Fake Heading Inside Tildes\n~~~\n"
         )
         res_fenced = lint_pr_draft(self._valid_draft(body=body_fenced), approved_sha=SHA_A)
         self.assertEqual(res_fenced["status"], "PASS", res_fenced)
 
-        # With template: exact heading match required, bullet cap skipped
+        # With template: exact heading match required
         with tempfile.TemporaryDirectory() as tmpdir:
             tpl = Path(tmpdir) / "PULL_REQUEST_TEMPLATE.md"
             tpl.write_text("## Summary\n<!-- unverified placeholder -->\n## Verification\n", encoding="utf-8")
@@ -190,50 +244,94 @@ class DraftLintTests(unittest.TestCase):
             self.assertEqual(res["status"], "FAIL", f"Expected FAIL for {phrase!r}")
             self.assertTrue(any("Process vocabulary" in f for f in res["failures"]))
 
-    def test_bounds_line_length_and_bullet_caps_including_git_diff(self) -> None:
+    def test_bounds_bullet_list_cap_and_long_lines(self) -> None:
+        # Line > 160 chars without a URL passes
         long_no_url = "x" * 161
         res_long = lint_pr_draft(
-            self._valid_draft(body=f"## Why\n{long_no_url}\n\n## What\n- One\n"),
+            self._valid_draft(body=f"## Summary\n{long_no_url}\n"),
             approved_sha=SHA_A,
         )
-        self.assertEqual(res_long["status"], "FAIL")
-        self.assertTrue(any("exceeds 160 chars" in f for f in res_long["failures"]))
+        self.assertEqual(res_long["status"], "PASS", res_long)
 
-        long_with_url = ("x" * 145) + " https://example.com/very/long/path"
-        res_url = lint_pr_draft(
-            self._valid_draft(body=f"## Why\n{long_with_url}\n\n## What\n- One\n"),
+        # Single top-level bullet list of 12 items (including nested sub-bullets) passes
+        twelve_with_nested = "\n".join(
+            f"- bullet {i}\n  - nested {i}a\n  - nested {i}b" for i in range(1, 13)
+        )
+        res_12 = lint_pr_draft(
+            self._valid_draft(body=f"## Changes\n{twelve_with_nested}\n"),
             approved_sha=SHA_A,
         )
-        self.assertEqual(res_url["status"], "PASS", res_url)
+        self.assertEqual(res_12["status"], "PASS", res_12)
 
-        seven_bullets = "\n".join(f"- bullet {i}" for i in range(1, 8))
-        body_7 = f"## Why\nReason.\n\n## What\n{seven_bullets}\n"
-        # <= 10 files -> cap 6 -> FAIL
-        res_6 = lint_pr_draft(self._valid_draft(body=body_7), approved_sha=SHA_A, changed_files=10)
-        self.assertEqual(res_6["status"], "FAIL")
-        self.assertTrue(any("cap 6" in f for f in res_6["failures"]))
-        # > 10 files -> cap 10 -> PASS
-        res_10 = lint_pr_draft(self._valid_draft(body=body_7), approved_sha=SHA_A, changed_files=11)
-        self.assertEqual(res_10["status"], "PASS", res_10)
+        # Single top-level bullet list of 13 items fails (tight)
+        thirteen_tight = "\n".join(f"- bullet {i}" for i in range(1, 14))
+        res_13_tight = lint_pr_draft(
+            self._valid_draft(body=f"## Changes\n{thirteen_tight}\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_13_tight["status"], "FAIL")
+        self.assertTrue(
+            any("Check 3 (Bounds)" in f and "13 items (cap 12)" in f for f in res_13_tight["failures"]),
+            res_13_tight["failures"],
+        )
 
-        # Compute changed_files from real temp git repo (>10 files)
+        # Single top-level bullet list of 13 items fails (loose with blank lines)
+        thirteen_loose = "\n\n".join(f"- bullet {i}" for i in range(1, 14))
+        res_13_loose = lint_pr_draft(
+            self._valid_draft(body=f"## Changes\n{thirteen_loose}\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_13_loose["status"], "FAIL")
+        self.assertTrue(
+            any("Check 3 (Bounds)" in f and "13 items (cap 12)" in f for f in res_13_loose["failures"]),
+            res_13_loose["failures"],
+        )
+
+        # Single top-level bullet list of 13 items fails in headingless body
+        res_13_headingless = lint_pr_draft(
+            self._valid_draft(body=f"Opening intent.\n\n{thirteen_tight}\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_13_headingless["status"], "FAIL")
+        self.assertTrue(
+            any("Check 3 (Bounds)" in f and "13 items (cap 12)" in f for f in res_13_headingless["failures"]),
+            res_13_headingless["failures"],
+        )
+
+        # Two separate lists of 8 items each (separated by heading or prose) pass
+        eight_a = "\n".join(f"- first {i}" for i in range(1, 9))
+        eight_b = "\n".join(f"- second {i}" for i in range(1, 9))
+        res_two_heading = lint_pr_draft(
+            self._valid_draft(body=f"## Changes\n{eight_a}\n\n## Rollout\n{eight_b}\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_two_heading["status"], "PASS", res_two_heading)
+
+        res_two_prose = lint_pr_draft(
+            self._valid_draft(body=f"## Changes\n{eight_a}\n\nAdditional context.\n\n{eight_b}\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_two_prose["status"], "PASS", res_two_prose)
+
+        # >12 bullets inside fenced code blocks pass
+        fenced_bullets = "\n".join(f"- fenced {i}" for i in range(1, 16))
+        res_fenced = lint_pr_draft(
+            self._valid_draft(body=f"## Changes\n```markdown\n{fenced_bullets}\n```\n"),
+            approved_sha=SHA_A,
+        )
+        self.assertEqual(res_fenced["status"], "PASS", res_fenced)
+
+        # >12 verbatim template bullet lines are skipped and pass
         with tempfile.TemporaryDirectory() as tmpdir:
-            _, work = _init_repo_with_origin(Path(tmpdir))
-            base = _git(work, "rev-parse", "HEAD")
-            _git(work, "switch", "-c", "feat/many-files")
-            for i in range(12):
-                (work / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
-            _git(work, "add", ".")
-            _git(work, "commit", "-m", "add 12 files")
-            tip = _git(work, "rev-parse", "HEAD")
-            res_git = lint_pr_draft(
-                self._valid_draft(tip=tip, body=body_7),
-                approved_sha=tip,
-                worktree=work,
-                base_sha=base,
-                tip_sha=tip,
+            tpl_bullets = "\n".join(f"- [ ] template item {i}" for i in range(1, 16))
+            tpl = Path(tmpdir) / "PULL_REQUEST_TEMPLATE.md"
+            tpl.write_text(f"## Checklist\n{tpl_bullets}\n", encoding="utf-8")
+            res_tpl = lint_pr_draft(
+                self._valid_draft(body=f"## Checklist\n{tpl_bullets}\n"),
+                approved_sha=SHA_A,
+                template_path=tpl,
             )
-            self.assertEqual(res_git["status"], "PASS", res_git)
+            self.assertEqual(res_tpl["status"], "PASS", res_tpl)
 
     def test_missing_links_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -252,7 +350,7 @@ class DraftLintTests(unittest.TestCase):
             self.assertTrue(any("MISSING-1" in f for f in res["failures"]))
             self.assertTrue(any("pull/99" in f for f in res["failures"]))
 
-    def test_rejects_option_like_revisions(self) -> None:
+    def test_accepts_legacy_git_kwargs_without_invoking_runner(self) -> None:
         called = False
 
         def fail_if_called(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
@@ -260,24 +358,16 @@ class DraftLintTests(unittest.TestCase):
             called = True
             return _completed(args, 0, "")
 
-        with self.assertRaises(ValueError):
-            lint_pr_draft(
-                self._valid_draft(),
-                approved_sha=SHA_A,
-                worktree=".",
-                base_sha="--output=evil",
-                tip_sha=SHA_A,
-                git_runner=fail_if_called,
-            )
-        with self.assertRaises(ValueError):
-            lint_pr_draft(
-                self._valid_draft(),
-                approved_sha=SHA_A,
-                worktree=".",
-                base_sha=SHA_A,
-                tip_sha="-n",
-                git_runner=fail_if_called,
-            )
+        res = lint_pr_draft(
+            self._valid_draft(),
+            approved_sha=SHA_A,
+            changed_files=2,
+            worktree=".",
+            base_sha="--output=evil",
+            tip_sha="-n",
+            git_runner=fail_if_called,
+        )
+        self.assertEqual(res["status"], "PASS", res)
         self.assertFalse(called)
 
 
@@ -1398,23 +1488,19 @@ class GitPrCLISubprocessTests(unittest.TestCase):
             self.assertEqual(rc, 3)
             self.assertEqual(halt_res["status"], "HALT")
 
-    def test_draft_lint_uses_cwd_worktree_for_base_sha_bullet_cap(self) -> None:
+    def test_draft_lint_accepts_base_sha_and_enforces_bullet_list_cap(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             _, work = _init_repo_with_origin(tmp)
             base = _git(work, "rev-parse", "HEAD")
             _git(work, "switch", "-c", "feat/many-cli-files")
-            for i in range(12):
-                (work / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
-            _git(work, "add", ".")
-            _git(work, "commit", "-m", "add 12 files")
-            tip = _git(work, "rev-parse", "HEAD")
+            tip = _commit_file(work, "f1.txt", "1\n", "add file")
 
-            bullets = "\n".join(f"- bullet {i}" for i in range(1, 8))
+            twelve_bullets = "\n".join(f"- bullet {i}" for i in range(1, 13))
             draft_file = tmp / "pr-draft.md"
             draft_file.write_text(
                 f"Branch tip: {tip}\nMissing links: none\nTitle: feat: many files\n\n"
-                f"## Why\nReason.\n\n## What\n{bullets}\n",
+                f"## Changes\n{twelve_bullets}\n",
                 encoding="utf-8",
             )
             rc, payload = self._run_ctl(
@@ -1430,6 +1516,30 @@ class GitPrCLISubprocessTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0, payload)
             self.assertEqual(payload["status"], "PASS", payload)
+
+            thirteen_bullets = "\n".join(f"- bullet {i}" for i in range(1, 14))
+            draft_file.write_text(
+                f"Branch tip: {tip}\nMissing links: none\nTitle: feat: too many bullets\n\n"
+                f"## Changes\n{thirteen_bullets}\n",
+                encoding="utf-8",
+            )
+            rc_fail, payload_fail = self._run_ctl(
+                "draft",
+                "lint",
+                "--draft-file",
+                str(draft_file),
+                "--base-sha",
+                base,
+                "--approved-sha",
+                tip,
+                cwd=work,
+            )
+            self.assertEqual(rc_fail, 0, payload_fail)
+            self.assertEqual(payload_fail["status"], "FAIL", payload_fail)
+            self.assertTrue(
+                any("Check 3 (Bounds)" in f and "cap 12" in f for f in payload_fail["failures"]),
+                payload_fail["failures"],
+            )
 
 
 if __name__ == "__main__":

@@ -7,34 +7,23 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from paths import ControlPlaneError, SHA40_RE
+from paths import SHA40_RE
 
 GitRunner = Callable[[list[str], str | Path], subprocess.CompletedProcess[str]]
 
-ALLOWED_DEFAULT_HEADINGS = frozenset({"Why", "What", "Design", "Tested"})
-REQUIRED_DEFAULT_HEADINGS = frozenset({"Why", "What"})
 PROCESS_VOCAB_RE = re.compile(
     r"assum|inferred|unverified|not (yet )?(verified|checked)|open question",
     re.IGNORECASE,
 )
-URL_RE = re.compile(r"https?://\S+")
 URL_EXTRACT_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
-MAX_LINE_LENGTH = 160
-DEFAULT_BULLET_CAP = 6
-LARGE_DIFF_BULLET_CAP = 10
-LARGE_DIFF_FILE_THRESHOLD = 10
-
-
-def _default_git_runner(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+MAX_BULLET_LIST_ITEMS = 12
+TOP_LEVEL_BULLET_RE = re.compile(r"^[-*+]\s+")
+PLACEHOLDER_LINE_RE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:n/a|tbd|todo)\s*[.:!?]*\s*$",
+    re.IGNORECASE,
+)
 
 
 def parse_pr_draft(text: str) -> dict[str, Any]:
@@ -134,17 +123,99 @@ def _extract_headings(text: str) -> list[str]:
     return headings
 
 
-def _count_what_bullets(body: str) -> int:
-    in_what = False
-    count = 0
-    for _, line in _iter_non_fenced_lines(body):
-        match = HEADING_RE.match(line)
-        if match:
-            in_what = match.group(2).strip() == "What"
+def _check_untemplated_headings(body: str) -> list[str]:
+    failures: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    current_heading: tuple[int, str] | None = None
+    non_blank_count = 0
+    has_real_content = False
+
+    def finalize_section() -> None:
+        if current_heading is None:
+            return
+        heading_line, heading_text = current_heading
+        if non_blank_count == 0:
+            failures.append(
+                f"Check 1 (Headings): empty section '{heading_text}' at line {heading_line}"
+            )
+        elif not has_real_content:
+            failures.append(
+                f"Check 1 (Headings): placeholder-only section '{heading_text}' at line {heading_line}"
+            )
+
+    for idx, line in enumerate(body.splitlines(), start=1):
+        if fence_char is not None:
+            stripped = line.strip()
+            if (
+                stripped
+                and set(stripped) == {fence_char}
+                and len(stripped) >= fence_len
+            ):
+                fence_char = None
+                fence_len = 0
+            elif current_heading is not None and stripped:
+                non_blank_count += 1
+                has_real_content = True
             continue
-        if in_what and (line.startswith("- ") or line.startswith("* ")):
-            count += 1
-    return count
+
+        fence_match = FENCE_RE.match(line)
+        if fence_match:
+            fence_char = fence_match.group(1)[0]
+            fence_len = len(fence_match.group(1))
+            continue
+
+        heading_match = HEADING_RE.match(line)
+        if heading_match:
+            finalize_section()
+            level = len(heading_match.group(1))
+            heading_text = heading_match.group(2).strip()
+            if level == 1:
+                failures.append(
+                    f"Check 1 (Headings): line {idx} uses H1 heading; use ## or ### instead"
+                )
+            current_heading = (idx, heading_text)
+            non_blank_count = 0
+            has_real_content = False
+        elif current_heading is not None and line.strip():
+            non_blank_count += 1
+            if not PLACEHOLDER_LINE_RE.match(line):
+                has_real_content = True
+
+    finalize_section()
+    return failures
+
+
+def _check_bullet_list_bounds(body: str, template_lines: set[str]) -> list[str]:
+    failures: list[str] = []
+    current_count = 0
+    start_line = 0
+
+    def flush() -> None:
+        nonlocal current_count, start_line
+        if current_count > MAX_BULLET_LIST_ITEMS:
+            failures.append(
+                f"Check 3 (Bounds): top-level bullet list starting at line {start_line} has {current_count} items (cap {MAX_BULLET_LIST_ITEMS})"
+            )
+        current_count = 0
+        start_line = 0
+
+    for idx, line in _iter_non_fenced_lines(body):
+        if line in template_lines:
+            if HEADING_RE.match(line):
+                flush()
+            continue
+        if TOP_LEVEL_BULLET_RE.match(line):
+            current_count += 1
+            if current_count == 1:
+                start_line = idx
+        elif line.strip() == "" or line.startswith((" ", "\t")):
+            continue
+        else:
+            flush()
+
+    flush()
+    return failures
 
 
 def _extract_handover_links(handover_text: str) -> list[str]:
@@ -165,31 +236,6 @@ def _extract_handover_links(handover_text: str) -> list[str]:
     return urls
 
 
-def _resolve_changed_file_count(
-    changed_files: int | None,
-    *,
-    worktree: str | Path | None,
-    base_sha: str | None,
-    tip_sha: str | None,
-    git_runner: GitRunner,
-) -> int | None:
-    if changed_files is not None:
-        return changed_files
-    if worktree is None or not base_sha or not tip_sha:
-        return None
-    base_rev = base_sha.strip()
-    tip_rev = tip_sha.strip()
-    if not base_rev or base_rev.startswith("-"):
-        raise ValueError(f"Invalid base revision: {base_sha!r}")
-    if not tip_rev or tip_rev.startswith("-"):
-        raise ValueError(f"Invalid tip revision: {tip_sha!r}")
-    res = git_runner(["diff", "--name-only", f"{base_rev}...{tip_rev}", "--"], worktree)
-    if res.returncode != 0:
-        err = res.stderr.strip() or res.stdout.strip() or "git diff --name-only failed"
-        raise ControlPlaneError(f"Could not compute changed file count: {err}")
-    return sum(1 for line in res.stdout.splitlines() if line.strip())
-
-
 def lint_pr_draft(
     draft_text: str,
     *,
@@ -205,7 +251,7 @@ def lint_pr_draft(
     git_runner: GitRunner | None = None,
 ) -> dict[str, Any]:
     """Validate pr-draft.md envelope and (when check_body=True) mechanical Draft checks."""
-    git = git_runner or _default_git_runner
+    del changed_files, worktree, base_sha, tip_sha, git_runner
     parsed = parse_pr_draft(draft_text)
     failures: list[str] = list(parsed["envelope_errors"])
     envelope_ok = parsed["envelope_ok"]
@@ -237,24 +283,14 @@ def lint_pr_draft(
             template_headings = _extract_headings(t_text)
 
         # Check 1: Headings
-        body_headings = _extract_headings(body)
         if has_template:
+            body_headings = _extract_headings(body)
             if body_headings != template_headings:
                 failures.append(
                     f"Check 1 (Headings): body headings {body_headings} do not match template headings {template_headings}"
                 )
         else:
-            heading_set = set(body_headings)
-            disallowed = sorted(heading_set - ALLOWED_DEFAULT_HEADINGS)
-            missing = sorted(REQUIRED_DEFAULT_HEADINGS - heading_set)
-            if disallowed:
-                failures.append(
-                    f"Check 1 (Headings): disallowed headings without template: {', '.join(disallowed)}"
-                )
-            if missing:
-                failures.append(
-                    f"Check 1 (Headings): missing required headings: {', '.join(missing)}"
-                )
+            failures.extend(_check_untemplated_headings(body))
 
         # Check 2: Process vocabulary (skip verbatim template lines)
         for idx, line in enumerate(body.splitlines(), start=1):
@@ -266,34 +302,8 @@ def lint_pr_draft(
                     f"Check 2 (Process vocabulary): line {idx} matched {match.group(0)!r}"
                 )
 
-        # Check 3: Bounds (line length <= 160 unless URL; bullet cap without template)
-        for idx, line in enumerate(body.splitlines(), start=1):
-            if line in template_lines:
-                continue
-            if len(line) > MAX_LINE_LENGTH and not URL_RE.search(line):
-                failures.append(
-                    f"Check 3 (Bounds): line {idx} exceeds {MAX_LINE_LENGTH} chars ({len(line)}) without a URL"
-                )
-
-        if not has_template:
-            effective_tip = tip_sha or approved_sha or parsed["branch_tip"]
-            file_count = _resolve_changed_file_count(
-                changed_files,
-                worktree=worktree,
-                base_sha=base_sha,
-                tip_sha=effective_tip,
-                git_runner=git,
-            )
-            cap = (
-                LARGE_DIFF_BULLET_CAP
-                if (file_count is not None and file_count > LARGE_DIFF_FILE_THRESHOLD)
-                else DEFAULT_BULLET_CAP
-            )
-            bullet_count = _count_what_bullets(body)
-            if bullet_count > cap:
-                failures.append(
-                    f"Check 3 (Bounds): ## What has {bullet_count} top-level bullets (cap {cap})"
-                )
+        # Check 3: Bounds (at most 12 top-level items per bullet list; skip verbatim template lines)
+        failures.extend(_check_bullet_list_bounds(body, template_lines))
 
         # Check 4: Links
         required_urls: list[str] = []
