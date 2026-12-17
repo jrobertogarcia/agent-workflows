@@ -23,7 +23,6 @@ from paths import (
 )
 
 STACK_PHASES = (
-    "ANALYSIS",
     "STACK_DECOMPOSITION",
     "WAITING_SPLIT_APPROVAL",
     "LAYERS",
@@ -40,7 +39,7 @@ STATE_PHASES = (
     "BLOCKED",
     "RELEASED",
 )
-PASS_VALUES = ("plan", "fix", "short", "validate")
+PASS_VALUES = ("plan", "fix", "short", "verify")
 LEGACY_STATE_KEYS = ("gaps_fix_used", "precut_sha", "pending_step", "active_skill")
 
 DEFAULT_BUDGETS: dict[str, Any] = {
@@ -88,7 +87,7 @@ def _pass_from_pending_step(pending_step: Any) -> str:
         return "fix"
     if pending_step in ("A1f", "A2f"):
         return "short"
-    return "validate"
+    return "verify"
 
 
 def new_stack(
@@ -96,7 +95,7 @@ def new_stack(
     trunk: str,
     *,
     git_common_dir: str | None = None,
-    phase: str = "ANALYSIS",
+    phase: str = "STACK_DECOMPOSITION",
     unattended: bool = False,
     layers: list[dict[str, Any]] | None = None,
     active_layer_index: int | None = None,
@@ -199,6 +198,8 @@ def migrate_state(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(lifecycle, dict):
         if "pass" not in lifecycle or lifecycle["pass"] is None:
             lifecycle["pass"] = _pass_from_pending_step(legacy_pending)
+        elif lifecycle["pass"] == "validate":
+            lifecycle["pass"] = "verify"
 
     counters = out.get("loop_counters")
     if counters is None:
@@ -219,6 +220,9 @@ def migrate_stack(data: dict[str, Any]) -> dict[str, Any]:
     if version != 1:
         raise SchemaError(f"Unsupported stack schema_version: {version!r}")
     out["schema_version"] = 1
+
+    if out.get("phase") == "ANALYSIS":
+        out["phase"] = "STACK_DECOMPOSITION"
 
     budgets = out.get("budgets")
     if budgets is None:
