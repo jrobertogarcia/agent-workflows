@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Callable
 
@@ -89,19 +90,18 @@ def parse_pr_draft(text: str) -> dict[str, Any]:
     }
 
 
-def _iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
-    """Return (1-based line number, line) pairs outside markdown fenced code blocks."""
-    out: list[tuple[int, str]] = []
+def _iter_lines_with_fence_state(text: str) -> Iterator[tuple[int, str, bool]]:
+    """Yield (1-based line number, line, in_fence) for non-delimiter lines."""
     fence_char: str | None = None
     fence_len = 0
     for idx, line in enumerate(text.splitlines(), start=1):
-        match = FENCE_RE.match(line)
         if fence_char is None:
+            match = FENCE_RE.match(line)
             if match:
                 fence_char = match.group(1)[0]
                 fence_len = len(match.group(1))
                 continue
-            out.append((idx, line))
+            yield (idx, line, False)
         else:
             stripped = line.strip()
             if (
@@ -111,7 +111,13 @@ def _iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
             ):
                 fence_char = None
                 fence_len = 0
-    return out
+                continue
+            yield (idx, line, True)
+
+
+def _iter_non_fenced_lines(text: str) -> list[tuple[int, str]]:
+    """Return (1-based line number, line) pairs outside markdown fenced code blocks."""
+    return [(idx, line) for idx, line, in_fence in _iter_lines_with_fence_state(text) if not in_fence]
 
 
 def _extract_headings(text: str) -> list[str]:
@@ -125,8 +131,6 @@ def _extract_headings(text: str) -> list[str]:
 
 def _check_untemplated_headings(body: str) -> list[str]:
     failures: list[str] = []
-    fence_char: str | None = None
-    fence_len = 0
     current_heading: tuple[int, str] | None = None
     non_blank_count = 0
     has_real_content = False
@@ -144,25 +148,11 @@ def _check_untemplated_headings(body: str) -> list[str]:
                 f"Check 1 (Headings): placeholder-only section '{heading_text}' at line {heading_line}"
             )
 
-    for idx, line in enumerate(body.splitlines(), start=1):
-        if fence_char is not None:
-            stripped = line.strip()
-            if (
-                stripped
-                and set(stripped) == {fence_char}
-                and len(stripped) >= fence_len
-            ):
-                fence_char = None
-                fence_len = 0
-            elif current_heading is not None and stripped:
+    for idx, line, in_fence in _iter_lines_with_fence_state(body):
+        if in_fence:
+            if current_heading is not None and line.strip():
                 non_blank_count += 1
                 has_real_content = True
-            continue
-
-        fence_match = FENCE_RE.match(line)
-        if fence_match:
-            fence_char = fence_match.group(1)[0]
-            fence_len = len(fence_match.group(1))
             continue
 
         heading_match = HEADING_RE.match(line)
