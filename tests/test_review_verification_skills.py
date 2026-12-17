@@ -174,6 +174,9 @@ class ReviewSkillsContractTests(unittest.TestCase):
             "applies strictly to paste-ready author comments",
             "strictly outside",
             "never write to voice bank files",
+            "diff-anchored pr author",
+            "do not narrate the diff hunk",
+            "keep investigation in reviewer context",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, lowered)

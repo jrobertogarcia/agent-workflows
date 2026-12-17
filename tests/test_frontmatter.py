@@ -67,6 +67,8 @@ class AgentFrontmatterTest(unittest.TestCase):
         self.assertIn("Verdict: REVISE", body)
         self.assertIn("## Rubric", body)
         self.assertIn("## Line-Level Edits", body)
+        self.assertIn("anchored diff hunk", body)
+        self.assertIn("earns its place", body)
 
 
 class OrchestrateCoreBudgetTest(unittest.TestCase):

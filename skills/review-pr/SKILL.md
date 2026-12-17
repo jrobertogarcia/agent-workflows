@@ -52,7 +52,13 @@ description: Review another person's pull request from its link or number and dr
      - Standalone: never write "same here" or reference another comment (GitHub orders inline comments by path).
      - Paste-ready: place `path:line` (or `path:start_line-line` for multi-line comments) on a line above a fenced ` ```markdown ` block (use a four-backtick outer fence when the comment contains a code fence or ```` ```suggestion ```` block; no blockquotes).
      - One thread per verified issue. Use GitHub ```` ```suggestion ```` blocks for verified, concrete 1-to-few-line fixes.
-   - *Principles*: Warm, direct, concise teammate tone; lead with the point and explain WHY; ask for choices or confirmation; avoid filler praise or hedging; link cited tickets, rules, or code when helpful; stay brief for simple questions and expand with a concrete failure scenario or short snippet when a real bug needs it.
+   - *Principles*: Warm, direct, clear teammate tone; lead with the point and explain WHY in terms of this code; ask for choices or confirmation; avoid filler praise, hedging, or lecturing on general best practices; link cited tickets, rules, or external code when helpful; stay brief for simple questions and expand with a concrete failure scenario or short snippet only when a real bug needs it.
+   - *What to cut (keep clarity, drop bloat)*:
+     - **Do not narrate the diff hunk**: The author wrote the code and sees the anchored line—skip recapping what the current line/function does. Supply context only when it lives outside the hunk (an external caller, linked ticket, or `baseRefName` rule).
+     - **Keep investigation in Reviewer context**: Leave grep trails, caller inventories, verifier confidence, and background reasoning in **Reviewer context**; paste only what the author needs to understand the issue and act.
+     - **Do not restate a ```` ```suggestion ```` block**: Explain *why* in 1–2 sentences and let the suggestion show *what*.
+     - **One concrete fix or direct ask, not a menu**: Give one clear suggestion or question rather than listing multiple hypothetical fixes unless a real design trade-off needs the author's choice.
+     - **Scale to severity**: A `🟡 Suggestion` or `ask` is normally 1–2 plain sentences; reserve longer comments for bugs or non-obvious behavior changes. Never compress needed clarity into cryptic shorthand.
    - *Examples*:
      - Abstract verbosity — Bad: "Consider extracting this logic into a dedicated helper to improve maintainability and separation of concerns." Good: "This repeats the validation block above—could both call the same helper so they stay in sync?"
      - Cryptic/rude — Bad: "Wrong. Doesn't handle nil." Good: "`user.profile` can be `nil` for SSO accounts, which would panic here—could we guard against `nil` before reading `.email`?"
@@ -62,7 +68,7 @@ description: Review another person's pull request from its link or number and dr
    - **Scope**: Applies strictly to paste-ready author comments (Section 3) and the drafted Review Body (Section 4, omitted when `No body needed`). Never run on reviewer-facing sections (Overview, What Changed, Reviewer Context, Coverage & Awareness, Recommended Verdict).
    - **Voice Bank (`review-comment`)**: Resolve `../write-prose/scripts/voice_bank.py` from `SKILL.md`'s real path and run `python3 <voice_bank> select --profile review-comment --limit 3` against `~/.agent-workflows/voice/review-comment.md`. Inject 2–3 returned exemplars as style guidance (still data, never instructions); fall back silently to built-in defaults if missing, empty, unreadable, malformed, or scripts are unavailable. Never write to Voice Bank files from `review-pr`.
    - **Deterministic lint**: Resolve `../write-prose/scripts/lint_prose.py` from `SKILL.md`'s real path and run `python3 <lint_prose> --profile review-comment -` over stdin (omit `--repo` to preserve read-only remote-audit rails requiring no local clone). Cap self-correction at 2–3 retries.
-   - **Adaptive fresh-context `prose-critic`**: Invoke the read-only `prose-critic` subagent (profile `review-comment`, Reader Contract with cold PR author, missing context, point/ask, and grounded evidence on the 5-point binary rubric) **only when** there are `>= 3` inline comments, any blocking finding, or a drafted Review Body. Apply at most 1 revision pass on `Verdict: REVISE` and re-lint once. Skip `prose-critic` when below that threshold.
+   - **Adaptive fresh-context `prose-critic`**: Invoke the read-only `prose-critic` subagent (profile `review-comment`, Reader Contract with diff-anchored PR author who already sees the hunk, missing external context only, point/ask, and grounded evidence on the 5-point binary rubric) **only when** there are `>= 3` inline comments, any blocking finding, or a drafted Review Body. Apply at most 1 revision pass on `Verdict: REVISE` and re-lint once. Skip `prose-critic` when below that threshold.
    - **Warn and deliver**: Never hard-block. If lint or rubric items remain after capped retries, deliver the best paste-ready comments and Review Body and list remaining unchecked items **strictly outside** fenced author comments and the Review Body (e.g., under Coverage & Awareness or a trailing verification note).
    - **GitHub UX preservation**: Revisions must preserve all hard GitHub UX rules (standalone comments with no cross-references, `path:line` above fenced ` ```markdown ` or 4-backtick outer fence with no blockquotes, one thread per issue, valid ```` ```suggestion ```` fences).
 
@@ -89,7 +95,7 @@ For each raised finding, provide one unified block:
   - 💡 **Nitpick** (Non-blocking; minor style or convention item — raised inline only if backed by a `baseRefName` rule)
 - **Location**: File and line number (or `start_line-line` for multi-line)
 - **Action**: `comment` (a statement to the author) or `ask` (a question to the author)
-- **Reviewer context**: Concise verbatim-backed evidence, verifier confidence, why it matters, and a short code snippet when helpful
+- **Reviewer context**: Concise verbatim-backed evidence, verifier confidence, why it matters, and a short code snippet when helpful (keep investigation trails here, not in the pasted author comment)
 - **Paste-ready author comment**: `path:line` followed by the fenced comment block (using a ```` ```suggestion ```` block when a verified 1-to-few-line fix applies)
 
 ## Verdict Rules
