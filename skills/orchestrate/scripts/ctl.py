@@ -43,6 +43,7 @@ from restack import (  # noqa: E402
     rollback_refs,
     snapshot_refs,
 )
+from router import next_step  # noqa: E402
 from state import (  # noqa: E402
     PASS_VALUES,
     STACK_PHASES,
@@ -437,6 +438,39 @@ def _cmd_comments(args: argparse.Namespace) -> int:
     )
 
 
+def _read_optional_text(text: str | None, file_path: str | None) -> str | None:
+    if file_path is not None:
+        return Path(file_path).read_text(encoding="utf-8")
+    return text
+
+
+def _cmd_next(args: argparse.Namespace) -> int:
+    root = _root_from_args(args)
+    worktree = _worktree_from_args(args)
+    repo_root = SCRIPT_DIR.parents[2]
+    pr_states = json.loads(args.pr_states_json) if args.pr_states_json else None
+    release_result = json.loads(args.release_result_json) if args.release_result_json else None
+    return _emit(
+        next_step(
+            root,
+            worktree=worktree,
+            repo_root=repo_root,
+            stack_name=args.stack,
+            provisional_path=args.provisional,
+            branch=args.branch,
+            step=args.step,
+            report_path=args.report,
+            worker_reply=_read_optional_text(args.worker_reply, args.worker_reply_file),
+            human_reply=_read_optional_text(args.human_reply, args.human_reply_file),
+            requirement=_read_optional_text(args.requirement, args.requirement_file),
+            pr_states=pr_states,
+            release_result=release_result,
+            trunk=args.trunk,
+            now=args.now,
+        )
+    )
+
+
 def _cmd_restack(args: argparse.Namespace) -> int:
     worktree = _worktree_from_args(args)
     if args.subcmd == "patch-ids":
@@ -733,6 +767,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_rrun.add_argument("--skip-patch-id-check", action="store_true")
     p_rrun.add_argument("--skip-fetch", action="store_true")
 
+    # next
+    p_next = sub.add_parser("next", help="Deterministic transition router for the orchestrate lifecycle")
+    p_next.add_argument("--stack")
+    p_next.add_argument("--provisional")
+    p_next.add_argument("--branch")
+    p_next.add_argument("--step")
+    p_next.add_argument("--report")
+    grp_wr = p_next.add_mutually_exclusive_group()
+    grp_wr.add_argument("--worker-reply")
+    grp_wr.add_argument("--worker-reply-file")
+    grp_hr = p_next.add_mutually_exclusive_group()
+    grp_hr.add_argument("--human-reply")
+    grp_hr.add_argument("--human-reply-file")
+    grp_req = p_next.add_mutually_exclusive_group()
+    grp_req.add_argument("--requirement")
+    grp_req.add_argument("--requirement-file")
+    p_next.add_argument("--pr-states-json")
+    p_next.add_argument("--release-result-json")
+    p_next.add_argument("--trunk")
+
     return parser
 
 
@@ -755,6 +809,7 @@ def main(argv: list[str] | None = None) -> int:
         "release": _cmd_release,
         "comments": _cmd_comments,
         "restack": _cmd_restack,
+        "next": _cmd_next,
     }
     try:
         return handlers[args.command](args)

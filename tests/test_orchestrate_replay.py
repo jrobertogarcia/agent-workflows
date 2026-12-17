@@ -1100,5 +1100,243 @@ class OrchestrateReplayTests(unittest.TestCase):
         self.assertEqual(drift_short["resume_step"], "A1f")
 
 
+class TestCtlNextRouterReplay(unittest.TestCase):
+    """End-to-end CLI replay tests for `ctl.py next` + `ctl.py release run`."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.fx = ReplayFixture(Path(self._tmp.name))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_e2e_unattended_fast_path_surfaces_non_blocking_and_releases_draft_pr(self) -> None:
+        fx = self.fx
+        t0 = "2026-06-01T00:00:00Z"
+
+        # 1. Start unattended requirement -> pre-branch plan
+        _, r1 = fx.ctl(
+            ["next", "--requirement", "unattended\nAdd hello helper module."],
+            now=t0,
+            expected_rc=0,
+        )
+        self.assertEqual(r1["action"], "DISPATCH")
+        self.assertEqual(r1["step_id"], "plan")
+        self.assertTrue(r1["unattended"])
+        prov = Path(r1["provisional_path"])
+        (prov / "plan.md").write_text("# Plan\n## Goal\nAdd hello.py.\n", encoding="utf-8")
+
+        # 2. Plan completes -> creates branch, moves plan.md, auto-approves Gate 1 -> dispatches A1
+        _, r2 = fx.ctl(
+            [
+                "next",
+                "--provisional",
+                str(prov),
+                "--step",
+                "plan",
+                "--worker-reply",
+                (
+                    f"Report: {r1['report_path']}\n"
+                    "Summary: Plan ready\n"
+                    "Escalation: none\n"
+                    "Branch: feat/hello-helper\n"
+                    "Open items: 0\n"
+                    "Result: READY"
+                ),
+            ],
+            now="2026-06-01T00:01:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(r2["action"], "DISPATCH")
+        self.assertEqual(r2["step_id"], "A1")
+        stack = r2["stack_name"]
+        branch = r2["branch"]
+        self.assertEqual(branch, "feat/hello-helper")
+        self.assertTrue((fx.state_root / branch / "plan.md").is_file())
+
+        # 3. Worker commits + writes handover -> deterministic check passes -> dispatches B
+        sha = fx.commit_file("hello.py", "def hello(): return 'world'\n", "feat: add hello")
+        b_dir = fx.state_root / branch
+        (b_dir / "handover.md").write_text(
+            f"Branch tip: {sha}\n\n## Verification\n- python3 -m unittest: passed\n",
+            encoding="utf-8",
+        )
+        _, r3 = fx.ctl(
+            [
+                "next",
+                "--stack",
+                stack,
+                "--step",
+                "A1",
+                "--worker-reply",
+                f"Report: {r2['report_path']}\nSummary: Implemented hello\nResult: DONE",
+            ],
+            now="2026-06-01T00:02:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(r3["action"], "DISPATCH")
+        self.assertEqual(r3["step_id"], "B")
+
+        # 4. B APPROVE with Suggestion/Nitpick -> does NOT dispatch A1f; appends to handover & dispatches draft
+        b_rep = Path(r3["report_path"])
+        b_rep.parent.mkdir(parents=True, exist_ok=True)
+        b_rep.write_text(
+            "## Findings\n- Finding 1: Consider typing hello() return value.\n\n"
+            "Finding 1: Nitpick New\n"
+            "Item 1: defer Tier: small settled\n"
+            "Open items: 0\nResult: APPROVE\n",
+            encoding="utf-8",
+        )
+        _, r4 = fx.ctl(
+            [
+                "next",
+                "--stack",
+                stack,
+                "--step",
+                "B",
+                "--report",
+                str(b_rep),
+                "--worker-reply",
+                (
+                    f"Report: {b_rep}\n"
+                    "Summary: Approved with 1 nitpick\n"
+                    "Finding 1: Nitpick New\n"
+                    "Item 1: defer Tier: small settled\n"
+                    "Open items: 0\n"
+                    "Result: APPROVE"
+                ),
+            ],
+            now="2026-06-01T00:03:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(r4["action"], "DISPATCH")
+        self.assertEqual(r4["step_id"], "draft")
+        self.assertIn("review.md", r4["prompt"])
+        self.assertIn("## Non-blocking review notes", (b_dir / "handover.md").read_text(encoding="utf-8"))
+
+        # 5. draft completes -> unattended lint passes -> auto-approves Gate 2 -> emits RELEASE
+        (b_dir / "pr-draft.md").write_text(
+            f"Branch tip: {sha}\n"
+            "Missing links: none\n"
+            "Title: feat: add hello helper\n"
+            "\n"
+            "## Why\nProvide a reusable hello helper.\n\n"
+            "## What\n- Add hello.py with hello().\n",
+            encoding="utf-8",
+        )
+        _, r5 = fx.ctl(
+            [
+                "next",
+                "--stack",
+                stack,
+                "--step",
+                "draft",
+                "--worker-reply",
+                f"Report: {r4['report_path']}\nSummary: Draft ready\nResult: DONE",
+            ],
+            now="2026-06-01T00:04:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(r5["action"], "RELEASE")
+        self.assertIn("--unattended", r5["command"])
+        # ctl.py next must NEVER invoke gh pr create
+        gh_calls = [json.loads(line)["argv"] for line in fx.gh_log.read_text(encoding="utf-8").splitlines()] if fx.gh_log.exists() else []
+        self.assertEqual([c for c in gh_calls if c[:2] == ["pr", "create"]], [])
+
+        # 6. Execute ctl.py release run using the args from RELEASE payload
+        rel_args = r5["release_args"]
+        _, rel_out = fx.ctl(
+            [
+                "release",
+                "run",
+                "--branch",
+                rel_args["branch"],
+                "--target",
+                rel_args["target"],
+                "--approved-sha",
+                rel_args["approved_sha"],
+                "--draft-file",
+                rel_args["draft_file"],
+                "--trunk",
+                rel_args["trunk"],
+                "--stack",
+                rel_args["stack"],
+                "--unattended",
+            ],
+            now="2026-06-01T00:05:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(rel_out["status"], "OK")
+        self.assertTrue(rel_out["is_draft"])
+        gh_calls = [json.loads(line)["argv"] for line in fx.gh_log.read_text(encoding="utf-8").splitlines()]
+        pr_creates = [c for c in gh_calls if c[:2] == ["pr", "create"]]
+        self.assertEqual(len(pr_creates), 1)
+        self.assertIn("--draft", pr_creates[0])
+
+        # 7. Feed release result back into ctl.py next -> DONE
+        _, r6 = fx.ctl(
+            ["next", "--stack", stack, "--release-result-json", json.dumps(rel_out)],
+            now="2026-06-01T00:06:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(r6["action"], "DONE")
+        self.assertEqual(r6["reason"], "all_layers_released")
+
+    def test_e2e_escalations_and_post_a1_halt_via_cli(self) -> None:
+        fx = self.fx
+        # multi-pr escalation -> decompose with zero extra branches
+        _, r1 = fx.ctl(["next", "--requirement", "Multi-PR redesign"], now="2026-06-01T00:00:00Z", expected_rc=0)
+        _, r2 = fx.ctl(
+            [
+                "next",
+                "--provisional",
+                r1["provisional_path"],
+                "--step",
+                "plan",
+                "--worker-reply",
+                f"Report: {r1['report_path']}\nSummary: Multi-PR\nEscalation: multi-pr\nOpen items: 0\nResult: READY",
+            ],
+            now="2026-06-01T00:01:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(r2["action"], "DISPATCH")
+        self.assertEqual(r2["step_id"], "decompose")
+        self.assertEqual(fx.git(["branch", "--format=%(refname:short)"]).splitlines(), ["main"])
+
+        # Dirty worktree post-A1 returns exit code 3 (HALT)
+        _, s1 = fx.ctl(["next", "--requirement", "unattended\nTiny fix"], now="2026-06-01T00:02:00Z", expected_rc=0)
+        (Path(s1["provisional_path"]) / "plan.md").write_text("# Plan\n## Goal\nFix.\n", encoding="utf-8")
+        _, s2 = fx.ctl(
+            [
+                "next",
+                "--provisional",
+                s1["provisional_path"],
+                "--step",
+                "plan",
+                "--worker-reply",
+                f"Report: {s1['report_path']}\nSummary: Ready\nEscalation: none\nBranch: fix/tiny\nOpen items: 0\nResult: READY",
+            ],
+            now="2026-06-01T00:03:00Z",
+            expected_rc=0,
+        )
+        self.assertEqual(s2["step_id"], "A1")
+        (fx.work / "stray.txt").write_text("dirty\n", encoding="utf-8")
+        rc, halt_out = fx.ctl(
+            [
+                "next",
+                "--stack",
+                s2["stack_name"],
+                "--step",
+                "A1",
+                "--worker-reply",
+                f"Report: {s2['report_path']}\nSummary: Done\nResult: DONE",
+            ],
+            now="2026-06-01T00:04:00Z",
+            expected_rc=3,
+        )
+        self.assertEqual(rc, 3)
+        self.assertEqual(halt_out["action"], "HALT")
+
+
 if __name__ == "__main__":
     unittest.main()
