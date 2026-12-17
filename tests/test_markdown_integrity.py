@@ -253,11 +253,11 @@ class RegistryAndSkillReferenceTests(unittest.TestCase):
             "SKILL.md ## Paths reference list does not match references/*.md bidirectionally",
         )
 
-    def test_dispatch_table_and_close_out_skill_references_resolve(self) -> None:
+    def test_dispatch_table_skill_references_resolve(self) -> None:
         dispatch_text = (ORCHESTRATE_REFS_DIR / "dispatch.md").read_text(encoding="utf-8")
         referenced_skills: set[str] = set()
         for line in dispatch_text.splitlines():
-            m = re.match(r"^\|\s*`[^`]+`\s*\|\s*([^|]+)\|", line)
+            m = re.match(r"^\|\s*`[^`]+`(?:\s*/\s*`[^`]+`)*\s*\|\s*([^|]+)\|", line)
             if not m:
                 continue
             skill_col = m.group(1)
@@ -265,21 +265,12 @@ class RegistryAndSkillReferenceTests(unittest.TestCase):
                 referenced_skills.add(token)
 
         self.assertGreaterEqual(len(referenced_skills), 8)
+        self.assertIn("close-out", referenced_skills)
         for skill_name in sorted(referenced_skills):
             with self.subTest(source="dispatch.md", skill=skill_name):
                 self.assertTrue(
                     (SKILLS_DIR / skill_name / "SKILL.md").is_file(),
                     f"dispatch.md references missing skill {skill_name!r}",
-                )
-
-        close_out_text = (ORCHESTRATE_REFS_DIR / "close-out.md").read_text(encoding="utf-8")
-        close_out_skills = set(re.findall(r"skill:\s*`([a-z][a-z0-9-]*)`", close_out_text))
-        self.assertIn("close-out", close_out_skills)
-        for skill_name in sorted(close_out_skills):
-            with self.subTest(source="close-out.md", skill=skill_name):
-                self.assertTrue(
-                    (SKILLS_DIR / skill_name / "SKILL.md").is_file(),
-                    f"close-out.md references missing skill {skill_name!r}",
                 )
 
     def test_cross_skill_relative_doc_references_resolve(self) -> None:

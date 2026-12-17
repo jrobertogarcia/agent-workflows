@@ -19,7 +19,7 @@ description: Review the active branch diff against its target branch. Use in a f
    - If the caller also supplies a plan, read it second for departures (missing, extra, or different work). Report a defect both checks flag once.
    - If the caller names a layer scope, check only that slice and add one line saying later layers cover the rest.
 4. **Submit Feedback**: Output a structured review report highlighting implementation strengths, potential issues, and improvement opportunities using the format below. Cast a final verdict (Approve vs. Request Changes) based on the strict verdict rules below.
-5. **Audit Only**: Do not modify any codebase files to fix issues identified during the review. Limit output to review comments and the final verdict.
+5. **Audit Only**: Do not modify any codebase files to fix issues identified during the review. When applicable, you may run lightweight read-only targeted verification commands (tests or linters scoped to changed files only; never full repository suites, never mutating tracked or untracked files or commits, and always leaving the working tree clean). Limit output to review comments and the final verdict.
 
 ## Review Feedback Format
 
