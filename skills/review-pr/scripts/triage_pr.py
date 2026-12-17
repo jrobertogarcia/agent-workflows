@@ -418,6 +418,44 @@ def fetch_base_guidance(
     return found, gaps
 
 
+def _fetch_failed_action_log(
+    repo: str, action_run_id: str, check_name: str, runner: RunnerFn
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    try:
+        proc = runner(
+            ["gh", "run", "view", action_run_id, "-R", repo, "--log-failed"],
+            30,
+        )
+    except subprocess.TimeoutExpired:
+        return None, {
+            "kind": "failed_log_timeout",
+            "run_id": action_run_id,
+            "check_run": check_name,
+            "detail": "gh run view --log-failed timed out",
+        }
+    except OSError as exc:
+        return None, {
+            "kind": "failed_log_error",
+            "run_id": action_run_id,
+            "check_run": check_name,
+            "detail": str(exc),
+        }
+    if proc.returncode != 0:
+        return None, {
+            "kind": "failed_log_unreadable",
+            "run_id": action_run_id,
+            "check_run": check_name,
+            "detail": proc.stderr.strip() or f"exit {proc.returncode}",
+        }
+    log_text = proc.stdout
+    return {
+        "run_id": action_run_id,
+        "check_run": check_name,
+        "truncated": len(log_text) > MAX_LOG_CHARS,
+        "log": log_text[:MAX_LOG_CHARS],
+    }, None
+
+
 def fetch_ci_context(
     repo: str, head_sha: str, runner: RunnerFn = _default_runner
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -495,50 +533,13 @@ def fetch_ci_context(
             if match and match.group(1) not in seen_action_run_ids:
                 action_run_id = match.group(1)
                 seen_action_run_ids.add(action_run_id)
-                try:
-                    proc = runner(
-                        ["gh", "run", "view", action_run_id, "-R", repo, "--log-failed"],
-                        30,
-                    )
-                except subprocess.TimeoutExpired:
-                    gaps.append(
-                        {
-                            "kind": "failed_log_timeout",
-                            "run_id": action_run_id,
-                            "check_run": name,
-                            "detail": "gh run view --log-failed timed out",
-                        }
-                    )
-                except OSError as exc:
-                    gaps.append(
-                        {
-                            "kind": "failed_log_error",
-                            "run_id": action_run_id,
-                            "check_run": name,
-                            "detail": str(exc),
-                        }
-                    )
-                else:
-                    if proc.returncode != 0:
-                        gaps.append(
-                            {
-                                "kind": "failed_log_unreadable",
-                                "run_id": action_run_id,
-                                "check_run": name,
-                                "detail": proc.stderr.strip() or f"exit {proc.returncode}",
-                            }
-                        )
-                    else:
-                        log_text = proc.stdout
-                        truncated = len(log_text) > MAX_LOG_CHARS
-                        failed_logs.append(
-                            {
-                                "run_id": action_run_id,
-                                "check_run": name,
-                                "truncated": truncated,
-                                "log": log_text[:MAX_LOG_CHARS],
-                            }
-                        )
+                log_entry, log_gap = _fetch_failed_action_log(
+                    repo, action_run_id, name, runner
+                )
+                if log_entry is not None:
+                    failed_logs.append(log_entry)
+                if log_gap is not None:
+                    gaps.append(log_gap)
 
     return {
         "check_runs": summarized_runs,
