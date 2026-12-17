@@ -16,17 +16,22 @@ Only `python3 <ctl> release run` pushes refs or opens/edits pull requests. When 
 ## Stacked Work & Restack
 
 - **Branch plumbing**: `<ctl> next` invokes `python3 <ctl> branch fresh-trunk` and `python3 <ctl> branch create` for trunk and stacked parent branches.
-- **`register <PR>`**: before `LAYERS` with no `RELEASED` layer, pass `--human-reply "register <PR>"` to `<ctl> next` to register an existing `OPEN` PR on `<trunk>` as layer 0.
+- **`register <PR>`** (before `LAYERS`, no `RELEASED` layer): verify `gh pr view <PR> --json state,title,headRefName,baseRefName` is `OPEN` on `<trunk>` with a local branch (else halt). Insert as layer 0 (`RELEASED`, `scope: "registered"`, `pr: <PR>`) and renumber remaining layers via `python3 <ctl> stack update --stack <name> --layers-json '<json>'`, append the PR title to `requirements.md`, log to stack `roadblocks.md`, then continue with `python3 <ctl> next --stack <name>`.
 - **Restack**: when releasing a layer with open upper layers, `<ctl> next` runs `python3 <ctl> restack run` (snapshotting refs, rebasing upper layers bottom-up, verifying `HEAD == approved_sha` and ordered `git patch-id` parity), then dispatches `upper-check` for each moved upper layer (concurrently when the host supports parallel subagents). On failure, `<ctl> next` runs `python3 <ctl> restack rollback --stack <name>` and halts with manual finish instructions. Never use `gh stack sync` or `gh stack push` directly during review rounds.
 
 ## PR Review Comments (`address` / `reopen`)
 
-- **`address <PR>`** and **`reopen [small:|large:] <review>`** always run attended. Pass them via `--human-reply` to `python3 <ctl> next`.
+- **`address <PR>`** and **`reopen [small:|large:] <review>`** always run attended. For a located stack, pass them via `--human-reply` to `python3 <ctl> next --stack <name>`.
+- **Bootstrap (`NOT_FOUND` `address <PR>`)**: `<ctl> next` only handles `address <PR>` once the stack and layer exist. Before calling `<ctl> next`:
+  1. Verify `gh pr view <PR> --json state,title,body,headRefName,baseRefName,headRefOid` is `OPEN`, `headRefName == current branch`, clean tree, `git fetch origin`, and `HEAD == headRefOid` (else halt).
+  2. Detect `<trunk>` and layers (if `gh stack view --json` lists the branch, keep its `OPEN` layers bottom-first; else current branch only), verifying the base chain and local branches exist; derive slug `<name>` (halt if `S/stacks/<name>/` or any `S/<b>/` exists).
+  3. Write `S/stacks/<name>/requirements.md` (`address <PR>` + PR title/body) and run `python3 <ctl> stack init --stack <name> --trunk <trunk> --git-common-dir <common> --phase LAYERS --layers-json '<json>'`.
+  4. Compute `<base_sha>` (`git merge-base origin/<baseRefName> HEAD`), write synthesized `S/<branch>/plan.md` (`## Goal`, `## Changes`, `## Out of Scope`), run `python3 <ctl> state init --branch <branch> --repo <repo> --target <baseRefName> --base-sha <base_sha> --tip-sha <HEAD> --phase RELEASED --pass verify` and `python3 <ctl> state transition --branch <branch> --to RELEASED --gate-1 true --gate-2 true --approved-sha <HEAD>`, log `address <PR>: bootstrapped` to stack `roadblocks.md`, then hand off to `python3 <ctl> next --stack <name> --human-reply "address <PR>"`. (Run step 4 alone if a located layer lacks `state.json`.)
 - `<ctl> next` verifies clean tree and remote sync, fetches unresolved threads via `python3 <ctl> comments fetch`, triages comments with `resolve` (judging `Tier: small` against `plan.md`'s `Goal` and `Out of Scope` with no rigid file-list locking), skips trunk rebase during review rounds (`--skip-base-check`), and dispatches `replies` to write `S/<branch>/replies.md`.
 - In `RELEASED`, when `replies.md` exists, report its path and "post these now; the commits they describe are pushed". Never post replies yourself.
 
 ## Close-out (`close-out`)
 
 - Entered automatically when Reconcile sees all layers `RELEASED` and `MERGED`/`CLOSED`, or via `--human-reply "close-out"`. Always runs attended.
-- `<ctl> next` dispatches `inventory` → `resolve` (premise verification, with 1 re-inventory cap via `<ctl> loop`) → `WAITING_CLOSE_OUT_APPROVAL` → `tickets` (approved ticket items) → follow-up brief (`.start.*` for approved `repo-edit` items) → branch deletion → `python3 <ctl> archive --stack <name>` (preserving any new `.start.*` brief folder).
-- Present the final report (verbatim `draft` items, ticket results, brief invocation, branch deletion results, and "who owns the leftovers is yours"), release lock, and stop.
+- `<ctl> next` dispatches `inventory` → `resolve` (premise verification, with 1 re-inventory cap via `<ctl> loop`) → `WAITING_CLOSE_OUT_APPROVAL` → `tickets` (when `approve C<n>...` names items) → archive (also directly on bare `approve` or `skip`, preserving any `.start.*` brief folder; also callable via `python3 <ctl> archive --stack <name>`). Follow-up `.start.*` briefs for approved `repo-edit` items and local/remote branch deletions are orchestrator/manual actions outside `<ctl> next`.
+- Present the final report (verbatim `draft` items, ticket results, any follow-up brief or branch-cleanup results, and "who owns the leftovers is yours"), release lock, and stop.

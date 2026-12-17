@@ -9,7 +9,7 @@ Read on every invocation and touchpoint reply after Guard in `SKILL.md`. Extends
    - `LOCATED`: acquire lock via `python3 <ctl> lock acquire --stack <name>` (halt on `LOCKED`; `--force` only on explicit human request). Release via `python3 <ctl> lock release --stack <name>` before stopping or exiting.
    - `PROVISIONAL`: resume via `python3 <ctl> next --provisional <path> ...`, or handle `attend` (`python3 <ctl> attend --provisional <path>`) / `abandon <provisional path>`.
    - `AMBIGUOUS`: ask which stack (or new run) is meant.
-   - `NOT_FOUND`: `address <PR>` routes via `<ctl> next --human-reply "address <PR>"` (`<operations>`); `abandon <provisional path>` per below. Verbs (`narrow`, `register`, `reopen`, `close-out`, `attend`, `abandon`) are never requirements—ask for stack name. Else start a new run via `python3 <ctl> next --requirement "<text>"` (or `--requirement-file <path>`).
+   - `NOT_FOUND`: `address <PR>` bootstraps untracked PR state first (`<operations>`) before calling `<ctl> next`; `abandon <provisional path>` per below. Verbs (`narrow`, `register`, `reopen`, `close-out`, `attend`, `abandon`) are never requirements—ask for stack name. Else start a new run via `python3 <ctl> next --requirement "<text>"` (or `--requirement-file <path>`).
    - `HALT`: report and stop.
    - **Restore**: in a fresh thread or after compaction, read `decisions.md` in full before acting.
 2. **Reconcile & Drift**: `<ctl> next` runs `reconcile` (using `--pr-states-json` for `RELEASED` layers) and `drift` checks automatically (also callable directly via `python3 <ctl> boot reconcile` and `python3 <ctl> boot drift`). Dirty trees, wrong/detached branch, unpushed trunk commits, or moved tips halt without mutating the worktree.
