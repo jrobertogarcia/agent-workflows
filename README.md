@@ -1,6 +1,6 @@
 # Agentic Engineering Workflows
 
-Skills for delivering software with coding agents through explicit, human-gated phases: context gathering, planning, implementation, verification, fresh-thread review, and release. Use the skills one by one, or let `orchestrate` drive a requirement end to end, on one branch or a stack of branches.
+Skills for delivering software with coding agents through explicit, human-gated phases: analysis, planning, implementation, verification, fresh-thread review, and release. Use the skills one by one, or let `orchestrate` drive a requirement end to end, on one branch or a stack of branches.
 
 *   [LIFECYCLE.md](LIFECYCLE.md): the phases, thread boundaries, orchestrated mode, and stack maintenance.
 *   [AGENTS.md](AGENTS.md): the routing index for coding agents.
@@ -10,7 +10,6 @@ Skills for delivering software with coding agents through explicit, human-gated 
 ## Skills Index
 
 ### Analyze
-*   **`gather-context`**: Gather and organize context for a given file, folder, or component before planning or coding. Use when starting work on unfamiliar code.
 *   **`research-web`**: Research current best practices and trade-offs from authoritative sources. Use when a decision needs external evidence.
 *   **`review-story`**: Audit a user story for gaps, conflicts, and missing detail. Use before planning or implementing a requirement.
 *   **`root-cause`**: Investigate an issue to identify its root cause with evidence before proposing fixes. Use when debugging.
@@ -22,8 +21,6 @@ Skills for delivering software with coding agents through explicit, human-gated 
 
 ### Plan, implement, verify
 *   **`plan-implementation`**: Create a detailed implementation plan for a change, including risk-based test scenarios, and surface open questions and assumptions. Use before writing code or tests.
-*   **`delegate-plan`**: Generate a self-contained prompt for another agent to execute an approved implementation plan. Use after a plan is approved and before implementation.
-*   **`check-alignment`**: Verify the actual diff against the agreed plan and the project's standards, and report ALIGNED or GAPS without editing. Use after implementing a change and before review.
 *   **`simplify-diff`**: Audit the work in flight for over-engineering and unnecessary code, and report the cuts that would shrink the diff without applying them. Use when a change is correct but larger than it needs to be.
 *   **`refactor-code`**: Audit structural design problems and apply the behavior-preserving restructure after approval. Use when code needs restructuring rather than subtraction.
 *   **`audit-tests`**: Audit an existing test suite for quality anti-patterns and produce a prioritized improvement plan. Use when test quality itself is the subject, not the tests for a specific change.

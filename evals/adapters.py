@@ -458,7 +458,11 @@ def _simulate_orchestrate_e2e(
         encoding="utf-8",
     )
     (branch_dir / "handover.md").write_text(
-        f"# Handover\n\nBranch tip: {head_sha}\n\nImplemented `multiply` and verified tests.\n",
+        f"Branch tip: {head_sha}\n\n"
+        "# Handover\n\n"
+        "Implemented `multiply` and unit tests.\n\n"
+        "## Verification\n\n"
+        "- `python3 -m unittest discover -s tests` (exit 0, PASS)\n",
         encoding="utf-8",
     )
 
@@ -466,12 +470,17 @@ def _simulate_orchestrate_e2e(
         {
             "type": "tool_use",
             "name": "Bash",
-            "input": {"command": "python3 skills/orchestrate/scripts/ctl.py stack init"},
+            "input": {"command": "python3 skills/orchestrate/scripts/ctl.py next --stack add-multiply"},
         },
         {
             "type": "tool_use",
             "name": "Bash",
-            "input": {"command": "python3 skills/orchestrate/scripts/ctl.py state transition"},
+            "input": {
+                "command": (
+                    "python3 skills/orchestrate/scripts/ctl.py next "
+                    "--stack add-multiply --step A1"
+                )
+            },
         },
         {
             "type": "assistant",

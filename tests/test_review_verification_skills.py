@@ -154,13 +154,6 @@ class ReviewSkillsContractTests(unittest.TestCase):
 
 
 class VerificationSkillsContractTests(unittest.TestCase):
-    def test_check_alignment_forbids_aligned_on_unrun_required_verification(self):
-        text = (SKILLS_DIR / "check-alignment" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("Plan Fidelity gap", text)
-        self.assertIn("all required verification ran and passed", text)
-        self.assertIn("unrun required verification make `GAPS`", text)
-        self.assertNotIn("verification that did not run as caveats", text)
-
     def test_validate_commit_contract(self):
         text = (SKILLS_DIR / "validate-commit" / "SKILL.md").read_text(encoding="utf-8")
         lowered = text.lower()
