@@ -352,6 +352,8 @@ class WriteProseContractTests(unittest.TestCase):
             "never hard-block",
             "strictly outside",
             "never write to voice bank files",
+            "exception-only",
+            "keeping each fact in one place",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, lowered)
