@@ -58,7 +58,7 @@ Pass `--ref <tag>` to install a specific release instead, for example to roll ba
 
 If you installed with `link` from a development checkout, `python3 setup.py unlink` works from any checkout (or from `~/.local/share/agent-workflows`) before switching to `python3 setup.py install`. To link a checkout directly instead (for development), use `python3 setup.py link`.
 
-For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, every agent under `agents/` (`orchestrate-step` and `prose-critic`):
+For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, every agent under `agents/` (`orchestrate-step`, `prose-critic`, and `review-verifier`):
 
 | Host | Skills | Agents |
 | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ For each host whose config directory already exists, `install` and `link` instal
 | Cursor | `~/.cursor/skills/` | — |
 | Windsurf | `~/.windsurf/skills/` | — |
 
-`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model. `prose-critic` omits `model` (inheriting the session model) and declares read-only `tools`, which `setup.py` maps to `tools: [read_file]` on Antigravity and strips on Copilot.
+`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model. `prose-critic` and `review-verifier` omit `model` (inheriting the session model) and declare read-only `tools`, which `setup.py` maps to `tools: [read_file]` on Antigravity and strips on Copilot.
 
 Skills are symlinked, or copied where symlinks fail. Existing entries this repository did not create are skipped unless you pass `--force`:
 
@@ -85,7 +85,7 @@ python3 setup.py project --path /path/to/project   # writes .cursor/rules/<skill
 python3 setup.py project --path /path/to/project --clean
 ```
 
-`project` inlines each skill's extra `.md` files into its rule and skips `orchestrate`, which needs subagents. It refuses to overwrite rule files it did not write unless you pass `--force`.
+`project` inlines each skill's extra `.md` files into its rule and skips `orchestrate` and `review-pr`, which need subagents. It refuses to overwrite rule files it did not write unless you pass `--force`.
 
 `orchestrate` is verified on Claude Code; other hosts are untested.
 

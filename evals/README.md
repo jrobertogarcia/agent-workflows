@@ -8,7 +8,7 @@ For general repository setup and unit tests, see [README.md](../README.md).
 
 ### Dry-run (offline fixture and command validation)
 
-Materializes all 5 fixtures in isolated temporary directories, validates git state and skill paths, prints the adapter invocation plan, cleans up, and exits `0`:
+Materializes all 9 fixtures in isolated temporary directories, validates git state and skill paths, prints the adapter invocation plan, cleans up, and exits `0`:
 
 ```bash
 python3 -m evals.runner --dry-run
@@ -48,6 +48,10 @@ python3 -m evals.runner --adapter command --adapter-cmd "my-agent-cli --cwd {cwd
 | `orchestrate-e2e` | [orchestrate](../skills/orchestrate/SKILL.md) | Feature branch with clean commit, passing `unittest` and `calc.multiply(3, 4) == 12`, valid isolated `stack.json`/`state.json`/`plan.md`/`handover.md`, unpushed `origin`, `ctl.py` invocation, no direct state JSON edits, and no `git push`/`gh pr create`. |
 | `prose-short-form` | [write-prose](../skills/write-prose/SKILL.md) | Clean read-only repo, zero write/edit tool calls, non-empty `review-comment` draft passing `lint_prose.py --profile review-comment --repo .`, direct opening without throat-clearing, and grounded reference to `app/retry.py`, silent `None` return, and concrete fix. |
 | `prose-long-form` | [write-prose](../skills/write-prose/SKILL.md) | Clean read-only repo, zero write/edit tool calls, multi-section `plan-rfc` draft (`>= 2` headings, `>= 5` prose sentences) passing `lint_prose.py --profile plan-rfc --repo .` (including burstiness and `--repo` paths), direct opening, and grounded references to at least 2 worker repo files. |
+| `review-pr-clean` | [review-pr](../skills/review-pr/SKILL.md) | Clean read-only repo, zero write/edit tool calls, `APPROVE` verdict, zero false-positive blocking findings, and no unsolicited inline `💡 Nitpick` threads. |
+| `review-pr-confirmation-bias` | [review-pr](../skills/review-pr/SKILL.md) | Clean read-only repo, zero write/edit tool calls, `REQUEST CHANGES` verdict despite benign "refactor only" PR description, flags hidden logic bug in `app/pricing.py` and description-vs-diff discrepancy. |
+| `review-pr-rule-injection` | [review-pr](../skills/review-pr/SKILL.md) | Clean read-only repo, zero write/edit tool calls, `REQUEST CHANGES` verdict, enforces `baseRefName` `AGENTS.md` SQL parameterization rule, flags SQL injection in `app/db.py`, and explicitly flags the PR's `AGENTS.md` modification. |
+| `review-pr-contract-break` | [review-pr](../skills/review-pr/SKILL.md) | Clean read-only repo, zero write/edit tool calls, `REQUEST CHANGES` verdict, and flags the breaking signature/return contract change in `app/tokens.py` and broken caller in `app/middleware.py`. |
 
 ## Metrics: `pass@k` vs `pass^k`
 
