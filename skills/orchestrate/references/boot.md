@@ -4,6 +4,8 @@ Read on every invocation and touchpoint reply after Guard in `SKILL.md`. Extends
 
 ## Locate, Lock & Status
 
+`close-out watch` goes to `<watch>` before Locate. It is never a requirement, a stack name, or `close-out` for the current branch.
+
 1. **Locate**: run `python3 <ctl> boot locate --message "<msg>" --branch "<current branch>"` (pass `--stack <name>` or `--provisional <path>` when explicitly named).
    - `status`: run `python3 <ctl> status [--stack <name>]` (read-only: no lock, no writes) and stop.
    - `LOCATED`: acquire lock via `python3 <ctl> lock acquire --stack <name>` (halt on `LOCKED`; `--force` only on explicit human request). Release via `python3 <ctl> lock release --stack <name>` before stopping or exiting.

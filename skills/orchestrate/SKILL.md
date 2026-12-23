@@ -12,18 +12,20 @@ Never edit repository code, run a step's skill in this thread, hand-edit `stack.
 ## Inputs
 
 - A requirement (text, file, or link; optional `unattended`, `stacked`, or `full` opt-in) to start; nothing to resume the current branch's run; or a stack name to resume without a branch.
+- `close-out watch`: prepare close-out for every newly finished run (sent by a scheduled task).
 - Human replies: answers/stack name (Start), `approve`/feedback (gates), `redraft <feedback>` (Gate 2), `approve`/`narrow <requirement>` (split approval), `fix <direction>` / `fix small:` / `fix large:` / `fix <n>, <m>`, `re-plan [feedback]`, `retry`, `adopt`, `register <PR>`, `reopen [small:|large:] <review>`, `address <PR>`, `close-out`, `approve C<n>[, C<m>]`, `status`, `attend`, `abandon`.
 - Plain chat replies at touchpoints continue the run. One orchestrator session per stack, enforced by `<ctl> lock`.
 
 ## Boot
 
-Run on every invocation before any write. **Guard**: unless the human explicitly asked to orchestrate (invoking this skill by name counts), run the whole lifecycle, or resume an orchestrated run, or is replying to this run's touchpoint, ask first; until they confirm, write, rebase, and dispatch nothing.
+Run on every invocation before any write. **Guard**: unless the human explicitly asked to orchestrate (invoking this skill by name counts, also from a scheduled task's prompt), run the whole lifecycle, or resume an orchestrated run, or is replying to this run's touchpoint, ask first; until they confirm, write, rebase, and dispatch nothing. **Watch**: on `close-out watch`, follow `<watch>` instead of Locate.
 
 **References**: read this file in full, then read each reference per `## Paths` when needed and again after any context summary:
 - `<boot>`: every invocation and touchpoint reply, after Guard (Locate, Lock, `status`, `attend`, `abandon`, Reconcile, Drift, Unattended, Budgets, Decisions).
 - `<dispatch>`: before the first subagent dispatch in a session and after any context summary (worker invocation, concurrency, timeouts, step contracts).
 - `<touchpoints>`: on `ASK_HUMAN`, `BLOCKED`, or human replies (Resume Line, Gate Buttons, presenting Start/Split/Gate 1/Gate 2/Triage/Close-out, feedback tiers).
 - `<operations>`: on `RELEASE`, stacked runs, `address`/`reopen`, restack, or `close-out`.
+- `<watch>`: on `close-out watch`, its setup, or a reply in its session.
 
 ## Control Loop
 
@@ -45,7 +47,7 @@ Run on every invocation before any write. **Guard**: unless the human explicitly
 - `<common>` = `git rev-parse --path-format=absolute --git-common-dir`, `<repo>` = `basename(dirname(<common>))`, `<worktree>` = `git rev-parse --show-toplevel`, `S` = `~/.agent-workflows/<repo>`.
 - `<root>`: resolve `SKILL.md`'s real path (follow symlinks) and go up three levels. Reference a skill as `<root>/skills/<name>/SKILL.md` when it exists, else "the installed `<name>` skill".
 - `<ctl>`: `scripts/ctl.py` next to `SKILL.md`'s real path (invoked as `python3 <ctl> ...`). Optional host hook templates live in `hooks/` beside it (ignored on hosts without hooks).
-- `<boot>`, `<dispatch>`, `<touchpoints>`, `<operations>`: `references/<name>.md` next to `SKILL.md`'s real path.
+- `<boot>`, `<dispatch>`, `<touchpoints>`, `<operations>`, `<watch>`: `references/<name>.md` next to `SKILL.md`'s real path.
 
 ## State Files
 
