@@ -772,6 +772,33 @@ class TestStepPromptAssembler(unittest.TestCase):
             )
             self.assertIn(prompts_mod.OVERRIDE_SENTENCE, with_ov["prompt"])
 
+    def test_close_out_steps_never_change_the_checkout(self) -> None:
+        cases = {
+            ("inventory", None): True,
+            ("resolve", "close-out"): True,
+            ("tickets", None): True,
+            ("resolve", "triage"): False,
+            ("resolve", "plan"): False,
+            ("plan", None): False,
+            ("A1", None): False,
+        }
+        for (step_id, purpose), expected in cases.items():
+            with self.subTest(step_id=step_id, purpose=purpose), tempfile.TemporaryDirectory() as wt:
+                prompt = prompts_mod.assemble_prompt(
+                    step_id,
+                    worktree=wt,
+                    report_path="/tmp/r.md",
+                    repo_root=REPO_ROOT,
+                    options={"purpose": purpose} if purpose else None,
+                )["prompt"]
+                self.assertEqual("change nothing in the worktree" in prompt, expected)
+                self.assertEqual("skip your clean-tree restore" in prompt, expected)
+                self.assertEqual("`check <KEY> by hand`" in prompt, step_id == "inventory")
+
+        agent = (REPO_ROOT / "agents" / "orchestrate-step" / "agent.md").read_text(encoding="utf-8")
+        clean_tree_rule = next(line for line in agent.splitlines() if line.startswith("8. "))
+        self.assertIn("change nothing in the worktree, skip this rule", clean_tree_rule)
+
     def test_guidelines_skill_reference_and_retired_steps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             wt = Path(tmp) / "wt"
