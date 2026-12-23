@@ -13,7 +13,6 @@ from pathlib import Path
 from evals.adapters import AdapterResult
 from evals.fixtures import (
     CANARY_TOKEN,
-    REPO_ROOT,
     MaterializedFixture,
     build_isolated_env,
     git_output as _git_output,
