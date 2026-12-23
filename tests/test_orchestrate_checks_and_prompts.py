@@ -667,13 +667,21 @@ class TestStepPromptAssembler(unittest.TestCase):
                     worktree=wt,
                     report_path="/tmp/resolve.md",
                     repo_root=REPO_ROOT,
-                    options={"purpose": purpose},
+                    options={"purpose": purpose, "page_path": "/tmp/close-out.md"},
                 )
                 self.assertIn(prompts_mod.SEQUENTIAL_RESOLVE_OVERRIDE, r["prompt"])
                 if purpose == "triage":
                     self.assertIn("Goal", r["prompt"])
                     self.assertIn("Out of Scope", r["prompt"])
                     self.assertIn("no rigid file-list locking", r["prompt"])
+
+                names_page = "/tmp/close-out.md" in r["prompt"]
+                self.assertEqual(names_page, purpose == "close-out")
+                self.assertEqual("skills/close-out/SKILL.md step 6" in r["prompt"], purpose == "close-out")
+                if purpose == "close-out":
+                    self.assertIn("`Text:` verbatim", r["prompt"])
+                    self.assertIn("`Recommend: skip`", r["prompt"])
+                    self.assertIn("`Inventory changes: <n>`", r["prompt"])
 
             # A1 / A1-fix / A1f / A1-verify invariants
             for step in ("A1", "A1-fix", "A1f", "A1-verify"):
