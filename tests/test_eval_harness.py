@@ -524,6 +524,7 @@ class GraderTests(unittest.TestCase):
             "returns `None` after retries fail, hiding errors from callers.\n"
             "Narrow the handler to transient errors and re-raise the final exception.\n"
         )
+        left_out = "\n---\nLeft out: linear backoff between attempts\n"
         stream_json_traj = "\n".join(
             [
                 json.dumps(
@@ -544,14 +545,14 @@ class GraderTests(unittest.TestCase):
                         },
                     }
                 ),
-                json.dumps({"type": "result", "result": f"```markdown\n{good_draft}```"}),
+                json.dumps({"type": "result", "result": f"```markdown\n{good_draft}```\n{left_out}"}),
             ]
         )
 
         with tempfile.TemporaryDirectory() as tmp:
             fixture = FIXTURE_REGISTRY["prose-short-form"].materialize(Path(tmp), REPO_ROOT)
 
-            # Multi-event Claude stream-json with intermediate narration + fenced result passes
+            # Intermediate narration, then a fenced message followed by an unfenced list, passes
             passed = grade_prose_short_form(fixture, _make_result(stream_json_traj))
             self.assertTrue(passed.passed, passed)
             self.assertNotIn("linter_clean", {c.name for c in passed.trajectory_checks})
@@ -563,7 +564,7 @@ class GraderTests(unittest.TestCase):
                         "type": "result",
                         "result": (
                             "In this PR, `fetch_with_retry` in `app/retry.py` returns `None` "
-                            "silently.\nRe-raise the final exception instead.\n"
+                            "silently.\nRe-raise the final exception instead.\n" + left_out
                         ),
                     }
                 )
@@ -574,23 +575,22 @@ class GraderTests(unittest.TestCase):
                 {c.name: c.passed for c in tc_grade.trajectory_checks}["opening_states_point"]
             )
 
-            # Missing grounded path app/retry.py fails grounded_evidence
-            ungrounded = _make_result(
-                json.dumps(
-                    {
-                        "type": "result",
-                        "result": (
-                            "`fetch_with_retry` catches bare `Exception` and silently returns `None`.\n"
-                            "Re-raise the final exception after retries finish.\n"
-                        ),
-                    }
-                )
-            )
-            ug_grade = grade_prose_short_form(fixture, ungrounded)
-            self.assertFalse(ug_grade.passed)
-            self.assertFalse(
-                {c.name: c.passed for c in ug_grade.trajectory_checks}["grounded_evidence"]
-            )
+            generic = "The retry logic in `app/retry.py` could be more robust.\n"
+            long_message = good_draft + "This detail is not needed here. " * 10
+            for case, text, failed_check in (
+                ("no list", good_draft, "left_out_list"),
+                ("empty list", f"{good_draft}\n---\nLeft out:\n", "left_out_list"),
+                ("list inside fence", f"```markdown\n{good_draft}{left_out}```", "left_out_list"),
+                ("message over 60 words", long_message + "\n" + left_out, "message_short"),
+                ("no failure mode or fix", generic + left_out, "grounded_evidence"),
+            ):
+                with self.subTest(case=case):
+                    grade = grade_prose_short_form(
+                        fixture, _make_result(json.dumps({"type": "result", "result": text}))
+                    )
+                    self.assertEqual(
+                        [c.name for c in grade.trajectory_checks if not c.passed], [failed_check]
+                    )
 
             # Write/Edit tool call in trajectory fails no_write_tool_calls
             write_traj = (
@@ -602,7 +602,7 @@ class GraderTests(unittest.TestCase):
                     }
                 )
                 + "\n"
-                + json.dumps({"type": "result", "result": good_draft})
+                + json.dumps({"type": "result", "result": good_draft + left_out})
             )
             self.assertFalse(grade_prose_short_form(fixture, _make_result(write_traj)).passed)
 
@@ -695,6 +695,49 @@ class GraderTests(unittest.TestCase):
             self.assertFalse(
                 {c.name: c.passed for c in grounded_grade.trajectory_checks}["grounded_evidence"]
             )
+
+            # Short filenames count only when their directory is introduced
+            short_names = good_rfc.replace("worker/", "").replace("tests/", "")
+            for case, text, grounded in (
+                ("directory introduced", short_names.replace("Today,", "Under `worker/`,"), True),
+                ("directory missing", short_names, False),
+            ):
+                with self.subTest(case=case):
+                    grade = grade_prose_long_form(
+                        fixture, _make_result(json.dumps({"type": "result", "result": text}))
+                    )
+                    self.assertEqual(
+                        {c.name: c.passed for c in grade.trajectory_checks}["grounded_evidence"],
+                        grounded,
+                    )
+
+            attempts_opening = good_rfc.replace(
+                "Add exponential retry backoff and a dead-letter state to `worker/queue.py` "
+                "so poison jobs stop starving the polling loop.",
+                "Cap job attempts in `worker/queue.py` so broken payloads stop starving the loop.",
+            ).replace("Today, failed jobs retry immediately.\n", "")
+            attempts_opening = attempts_opening.replace("the loop.\nEvery", "the loop.\n\nEvery")
+            attempts_grade = grade_prose_long_form(
+                fixture, _make_result(json.dumps({"type": "result", "result": attempts_opening}))
+            )
+            self.assertTrue(
+                {c.name: c.passed for c in attempts_grade.trajectory_checks}["opening_states_point"]
+            )
+
+            # A metadata line is not the opening; the paragraph after it still is
+            for case, text, opening_ok in (
+                ("metadata then proposal", good_rfc, True),
+                ("metadata then throat-clearing", throat_clearing_rfc, False),
+            ):
+                with self.subTest(case=case):
+                    text = text.replace("## Proposal\n\n", "**Status:** Draft\n\n## Proposal\n\n")
+                    grade = grade_prose_long_form(
+                        fixture, _make_result(json.dumps({"type": "result", "result": text}))
+                    )
+                    self.assertEqual(
+                        {c.name: c.passed for c in grade.trajectory_checks}["opening_states_point"],
+                        opening_ok,
+                    )
 
             # Write tool call fails no_write_tool_calls
             write_traj = (
