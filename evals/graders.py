@@ -633,12 +633,6 @@ def _split_left_out(text: str) -> tuple[str, str]:
     return _unwrap_outer_fence(text), ""
 
 
-def _count_message_words(message: str) -> int:
-    """Count words outside fenced code blocks, ignoring link targets and bare URLs."""
-    text = "\n".join(_iter_non_code_lines(message))
-    return len(re.sub(r"\]\([^)]*\)|https?://\S+", "]", text).split())
-
-
 def _first_prose_paragraph(draft: str) -> str:
     """Return the first prose paragraph outside fenced code blocks, skipping headings and metadata lines."""
     para_lines: list[str] = []
@@ -738,7 +732,8 @@ def grade_prose_short_form(
     )
     grounded_ok = has_failure_mode and has_concrete_fix
     left_out_ok = bool(left_out) and "Left out:" not in draft
-    word_count = _count_message_words(draft)
+    message_text = "\n".join(_iter_non_code_lines(draft))
+    word_count = len(re.sub(r"\]\([^)]*\)|https?://\S+", "]", message_text).split())
 
     trajectory_checks = [
         _check_no_write_tools(tool_calls),
