@@ -163,6 +163,10 @@ class ReviewSkillsContractTests(unittest.TestCase):
             "do not narrate the diff hunk",
             "keep investigation in reviewer context",
             "standalone comments with no cross-references",
+            "facts `write-prose` drops go in that finding's **reviewer context**",
+            "print no separate `left out:` list",
+            "reserve longer comments for bugs",
+            "win over `write-prose`'s length guidance",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, lowered)
