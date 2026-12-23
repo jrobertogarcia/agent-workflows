@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -16,6 +18,7 @@ SCRIPTS_DIR = ROOT / "skills" / "orchestrate" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import ctl  # noqa: E402
 from boot import locate  # noqa: E402
 from paths import branch_dir, stack_dir  # noqa: E402
 from router import next_step  # noqa: E402
@@ -218,6 +221,8 @@ class TestPreBranchAndEscalation(unittest.TestCase):
         self.assertEqual(r7["action"], "RELEASE")
         self.assertIn("release", r7["command"])
         self.assertIn("--attended", r7["command"])
+        self.assertNotIn("--unmerged-pr", r7["command"])
+        self.assertNotIn("--parent-pr", r7["command"])
 
         # Ingest release result -> DONE & RELEASED
         r8 = next_step(
@@ -1551,6 +1556,147 @@ class TestBudgetsBlockedCommentsAndCloseOut(unittest.TestCase):
         self.assertTrue(captured.get("has_merged_lower"))
         self.assertEqual(captured.get("open_layers"), ["feat/open-mid"])
         self.assertEqual(captured.get("parent"), "feat/open-mid")
+
+    def _set_up_stacked_release(self, layers: list[tuple[str, int | None, str]]) -> str:
+        """Create one commit and branch per (branch, pr, status) layer; the ACTIVE one awaits release approval."""
+        _run_git(self.repo.work, ["switch", "main"])
+        tips: list[str] = []
+        for i, (branch, _, _) in enumerate(layers):
+            _run_git(self.repo.work, ["switch", "-c", branch])
+            tips.append(self.repo.commit(f"l{i}.txt", "v1\n", f"feat: layer {i}"))
+            if layers[i][2] == "RELEASED":
+                _run_git(self.repo.work, ["push", "-u", "origin", branch])
+        active = next(i for i, lyr in enumerate(layers) if lyr[2] == "ACTIVE")
+        branch, tip = layers[active][0], tips[active]
+        _run_git(self.repo.work, ["switch", branch])
+
+        stk = load_stack(self.repo.state, self.stack_name)
+        stk["layers"] = [
+            {"index": i, "branch": name, "scope": "", "pr": pr, "status": status}
+            for i, (name, pr, status) in enumerate(layers)
+        ]
+        stk["active_layer_index"] = active
+        stk["unattended"] = False
+        save_stack(self.repo.state, self.stack_name, stk, now="2026-01-01T00:00:00Z")
+
+        b_dir = branch_dir(self.repo.state, branch)
+        b_dir.mkdir(parents=True, exist_ok=True)
+        (b_dir / "pr-draft.md").write_text(_valid_pr_draft(tip), encoding="utf-8")
+        st = new_state(
+            "work",
+            branch,
+            layers[active - 1][0],
+            tips[active - 1],
+            tip,
+            phase="WAITING_RELEASE_APPROVAL",
+            now="2026-01-01T00:00:00Z",
+        )
+        st["artifacts"]["approved_sha"] = tip
+        st["artifacts"]["last_verdict"] = "APPROVE"
+        save_state(self.repo.state, branch, st, now="2026-01-01T00:00:00Z")
+        return tip
+
+    def _next(self, **kwargs: Any) -> dict[str, Any]:
+        return next_step(
+            self.repo.state,
+            worktree=self.repo.work,
+            repo_root=ROOT,
+            stack_name=self.stack_name,
+            now="2026-01-01T00:01:00Z",
+            **kwargs,
+        )
+
+    def _stack_flags(self, action: dict[str, Any]) -> list[str]:
+        self.assertEqual(action["action"], "RELEASE", action)
+        cmd = action["command"]
+        self.assertIn("--target-is-layer", cmd)
+        return [
+            arg
+            for flag, value in zip(cmd, cmd[1:])
+            if flag in ("--unmerged-pr", "--parent-pr")
+            for arg in (flag, value)
+        ]
+
+    def test_two_pr_release_links_stack_from_router_command(self) -> None:
+        tip = self._set_up_stacked_release([("feat/l0", 10, "RELEASED"), ("feat/l1", None, "ACTIVE")])
+        action = self._next(human_reply="approve", pr_states={10: {"state": "OPEN"}})
+        self.assertEqual(self._stack_flags(action), ["--unmerged-pr", "10", "--parent-pr", "10"])
+
+        calls: list[list[str]] = []
+
+        def fake_gh(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+            calls.append(args)
+            seen = [c[:2] for c in calls]
+            rc, out = 0, ""
+            if args[:2] == ["pr", "view"]:
+                if ["pr", "create"] in seen:
+                    out = json.dumps(
+                        {
+                            "number": 11,
+                            "state": "OPEN",
+                            "baseRefName": "feat/l0",
+                            "headRefOid": tip,
+                            "isDraft": False,
+                            "url": "https://github.com/org/repo/pull/11",
+                        }
+                    )
+                else:
+                    rc = 1
+            elif args[0] == "api":
+                linked = ["stack", "link"] in seen
+                out = json.dumps([{"number": 12, "pull_requests": [{"number": 10}, {"number": 11}]}] if linked else [])
+            return subprocess.CompletedProcess(args, rc, out, "")
+
+        stdout = io.StringIO()
+        with mock.patch("git_pr.default_gh_runner", fake_gh), contextlib.redirect_stdout(stdout):
+            ctl.main(action["command"][2:])
+        self.assertEqual(json.loads(stdout.getvalue())["status"], "OK", stdout.getvalue())
+        self.assertEqual(
+            [c for c in calls if c[0] == "stack"], [["stack", "link", "--base", "main", "10", "11"]]
+        )
+
+    def test_stacked_release_excludes_merged_bottom_pr(self) -> None:
+        self._set_up_stacked_release(
+            [("feat/l0", 10, "RELEASED"), ("feat/l1", 11, "RELEASED"), ("feat/l2", None, "ACTIVE")]
+        )
+        action = self._next(
+            human_reply="approve", pr_states={10: {"state": "MERGED"}, 11: {"state": "OPEN"}}
+        )
+        self.assertEqual(self._stack_flags(action), ["--unmerged-pr", "11", "--parent-pr", "11"])
+
+    def test_stacked_rerelease_through_upper_check_passes_prs_bottom_to_top(self) -> None:
+        self._set_up_stacked_release(
+            [
+                ("feat/l0", 9, "RELEASED"),
+                ("feat/l1", 10, "RELEASED"),
+                ("feat/l2", 11, "ACTIVE"),
+                ("feat/l3", 12, "RELEASED"),
+            ]
+        )
+        pr_states = {9: {"state": "MERGED"}, 10: {"state": "OPEN"}, 12: {"state": "OPEN"}}
+        check = self._next(human_reply="approve", pr_states=pr_states)
+        self.assertEqual(check.get("step_id"), "upper-check", check)
+        action = self._next(
+            step="upper-check",
+            worker_reply="Report: /tmp/uc.md\nSummary: Clean\nResult: PASS",
+            pr_states=pr_states,
+        )
+        self.assertEqual(
+            self._stack_flags(action),
+            ["--unmerged-pr", "10", "--unmerged-pr", "11", "--unmerged-pr", "12", "--parent-pr", "10"],
+        )
+
+    def test_stacked_release_omits_flags_when_parent_merged(self) -> None:
+        self._set_up_stacked_release([("feat/l0", 10, "RELEASED"), ("feat/l1", None, "ACTIVE")])
+        action = self._next(human_reply="approve", pr_states={10: {"state": "MERGED"}})
+        self.assertEqual(self._stack_flags(action), [])
+
+    def test_stacked_release_omits_flags_when_lower_pr_missing(self) -> None:
+        self._set_up_stacked_release(
+            [("feat/l0", None, "RELEASED"), ("feat/l1", 11, "RELEASED"), ("feat/l2", None, "ACTIVE")]
+        )
+        action = self._next(human_reply="approve", pr_states={11: {"state": "OPEN"}})
+        self.assertEqual(self._stack_flags(action), [])
 
 
 if __name__ == "__main__":

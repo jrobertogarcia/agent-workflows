@@ -2836,6 +2836,29 @@ def _route_auditing(
 # ---------------------------------------------------------------------------
 
 
+def _stack_pr_numbers(
+    stack: dict[str, Any],
+    target: str,
+    live_pr_states: dict[str, dict[str, Any]] | None,
+) -> tuple[list[int], int | None]:
+    """Return unmerged PR numbers bottom to top and the target layer's PR, or ([], None) if any is missing."""
+    active_idx = stack["active_layer_index"]
+    numbers: list[int] = []
+    parent_pr: int | None = None
+    for i, layer in enumerate(stack["layers"]):
+        if (live_pr_states or {}).get(layer["branch"], {}).get("state") in ("MERGED", "CLOSED"):
+            continue
+        pr = layer.get("pr")
+        if pr is None:
+            if i < active_idx:
+                return [], None
+            continue
+        numbers.append(pr)
+        if layer["branch"] == target:
+            parent_pr = pr
+    return (numbers, parent_pr) if parent_pr is not None else ([], None)
+
+
 def _build_release_action(
     state_root: Path,
     stack: dict[str, Any],
@@ -2844,6 +2867,7 @@ def _build_release_action(
     worktree: str | Path,
     leases: dict[str, str] | None = None,
     upper_prs: dict[str, int] | None = None,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     stack_name = stack["stack_name"]
     branch = state["git_anchor"]["branch"]
@@ -2879,8 +2903,15 @@ def _build_release_action(
         stack_name,
         "--unattended" if unattended else "--attended",
     ]
+    unmerged_prs: list[int] | None = None
+    parent_pr: int | None = None
     if target_is_layer:
         cmd.append("--target-is-layer")
+        unmerged_prs, parent_pr = _stack_pr_numbers(stack, target, live_pr_states)
+        for num in unmerged_prs:
+            cmd.extend(["--unmerged-pr", str(num)])
+        if parent_pr is not None:
+            cmd.extend(["--parent-pr", str(parent_pr)])
     if leases:
         cmd.extend(["--leases-json", json.dumps(leases, sort_keys=True)])
     if upper_prs:
@@ -2906,6 +2937,8 @@ def _build_release_action(
             "unattended": unattended,
             "leases": leases,
             "upper_prs": upper_prs,
+            "unmerged_prs": unmerged_prs,
+            "parent_pr": parent_pr,
             "skip_text_check": skip_text_check,
         },
     )
@@ -2918,6 +2951,7 @@ def _prepare_release(
     *,
     worktree: str | Path,
     repo_root: str | Path,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
     git: GitRunner,
     now: datetime | str | None,
 ) -> dict[str, Any]:
@@ -3017,6 +3051,7 @@ def _prepare_release(
         worktree=worktree,
         leases=leases,
         upper_prs=upper_prs_map,
+        live_pr_states=live_pr_states,
     )
 
 
@@ -3030,6 +3065,7 @@ def _handle_upper_check_reply(
     upper_branch: str | None,
     report_path: str | Path | None,
     worker_reply: str,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
     git: GitRunner,
     now: datetime | str | None,
 ) -> dict[str, Any]:
@@ -3123,6 +3159,7 @@ def _handle_upper_check_reply(
         worktree=worktree,
         leases=pending.get("leases"),
         upper_prs=pending.get("upper_prs"),
+        live_pr_states=live_pr_states,
     )
 
 
@@ -3135,6 +3172,7 @@ def _handle_draft_reply(
     repo_root: str | Path,
     report_path: str | Path | None,
     worker_reply: str,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
     git: GitRunner,
     now: datetime | str | None,
 ) -> dict[str, Any]:
@@ -3267,6 +3305,7 @@ def _handle_draft_reply(
         report_path=None,
         worker_reply=None,
         human_reply=None,
+        live_pr_states=live_pr_states,
         git=git,
         now=now,
     )
@@ -3284,6 +3323,7 @@ def _route_waiting_release_approval(
     report_path: str | Path | None,
     worker_reply: str | None,
     human_reply: str | None,
+    live_pr_states: dict[str, dict[str, Any]] | None = None,
     git: GitRunner,
     now: datetime | str | None,
 ) -> dict[str, Any]:
@@ -3313,6 +3353,7 @@ def _route_waiting_release_approval(
                 upper_branch=caller_branch,
                 report_path=report_path,
                 worker_reply=worker_reply,
+                live_pr_states=live_pr_states,
                 git=git,
                 now=now,
             )
@@ -3325,6 +3366,7 @@ def _route_waiting_release_approval(
                 repo_root=repo_root,
                 report_path=report_path,
                 worker_reply=worker_reply,
+                live_pr_states=live_pr_states,
                 git=git,
                 now=now,
             )
@@ -3465,6 +3507,7 @@ def _route_waiting_release_approval(
         state,
         worktree=worktree,
         repo_root=repo_root,
+        live_pr_states=live_pr_states,
         git=git,
         now=now,
     )
@@ -4578,6 +4621,7 @@ def _route_layers(
             report_path=report_path,
             worker_reply=worker_reply,
             human_reply=human_reply,
+            live_pr_states=live_pr_states,
             git=git,
             now=now,
         )
