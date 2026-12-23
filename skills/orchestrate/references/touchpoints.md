@@ -23,7 +23,9 @@ Use the `message`, `touchpoint`, and artifact paths returned by `python3 <ctl> n
 - **Gate 1 (`WAITING_PLAN_APPROVAL`)**: lead with a ≤6-line summary (**Scope**: Goal + Out of Scope; **Risks**: highest-risk Verification areas or `none stated`), then 1-line Open questions / Needs you with recommended options, absolute path to `S/<branch>/plan.md`, and Settled list from `S/<branch>/resolve.md` if any. Bare `approve` accepts each open Needs you item's recommended option.
 - **Gate 2 (`WAITING_RELEASE_APPROVAL`)**: show `git diff --stat <base_sha>...HEAD`, `REQUEST CHANGES` reasons if left open, numbered findings (with `discuss` items highlighted), `handover.md` path (including any appended `Suggestion`/`Nitpick` notes from `B` `APPROVE`), `pr-draft.md` title and body verbatim (plus `Missing links` if not `"none"`), and `replies.md` verbatim when `comments.md` exists. Later re-presentations in the same thread show `pr-draft.md` verbatim plus only changed parts.
 - **Triage (`reopen` / `address`)**: present numbered PR comments (source, flags, action, tier, sweep hits) and Needs you list; offer `fix <n>, <m>`, `fix small:`/`fix large:`, `re-plan`, or `adopt`.
-- **Close-out (`WAITING_CLOSE_OUT_APPROVAL`)**: present `## Links` and each `C<n>` (kind, source, action, premise verdict, destination, missing links, text); offer `approve`, `approve C<n>[, C<m>]`, or `skip`.
+- **Close-out (`WAITING_CLOSE_OUT_APPROVAL`)**: print the file at `page_path` verbatim, then the verbs (`approve`, `approve C<n>[, C<m>]`, `skip`, `abandon`) and Resume Line. With no page, build one from `inventory_path` per the `close-out` skill's step 6, parts 1-4.
+  - After bare `approve`, print each of `accepted_items` in full from `inventory_path`, then `remaining_items` if any.
+  - Before passing `approve C<n>` to `<ctl> next`, check that each named ticket item's `Text:` was shown; if not, show it and confirm first.
 - **`BLOCKED` / Stack `blocked`**: report the last `roadblocks.md` entry and valid exits (`fix`, `re-plan`, `retry`, `adopt`).
 
 ## Feedback Tiers & Unattended Notes

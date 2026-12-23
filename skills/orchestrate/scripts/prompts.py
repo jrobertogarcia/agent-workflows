@@ -142,7 +142,7 @@ def _plan_instructions(
     return parts
 
 
-def _resolve_instructions(options: dict[str, Any]) -> list[str]:
+def _resolve_instructions(repo_root: str | Path, options: dict[str, Any]) -> list[str]:
     purpose = options.get("purpose", "story")
     parts = [
         SEQUENTIAL_RESOLVE_OVERRIDE,
@@ -151,8 +151,14 @@ def _resolve_instructions(options: dict[str, Any]) -> list[str]:
     if purpose == "plan":
         parts.append("Second-to-last line: `Plan changes: <n>`.")
     elif purpose == "close-out":
+        page_path = options.get("page_path", "<close-out.md path>")
+        close_out_ref = resolve_skill_reference(repo_root, "close-out")
         parts.append(
             "Verify each item's premise and smallest action, keeping `C<n>` numbering. "
+            f"Then write the human's page atomically to {page_path} per {close_out_ref} step 6, parts 1-4 only "
+            "(orchestrate prints the replies). Name `inventory.md` by absolute path, not `show C<n>`, as where the rest is, "
+            "and copy each ticket item's `Text:` verbatim from it. "
+            "An item whose premise fails gets `Recommend: skip` and the reason. "
             "Second-to-last line: `Inventory changes: <n>`."
         )
     elif purpose == "triage":
@@ -269,7 +275,7 @@ def _step_instructions(
     if step_id == "plan":
         return _plan_instructions(branch, options)
     if step_id == "resolve":
-        return _resolve_instructions(options)
+        return _resolve_instructions(repo_root, options)
     if step_id in COMMITTING_STEPS:
         return _committing_instructions(step_id, repo_root, inputs, options)
     if step_id == "B":

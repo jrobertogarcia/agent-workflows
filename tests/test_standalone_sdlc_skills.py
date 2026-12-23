@@ -152,6 +152,28 @@ class SdlcAndRolloutTelemetryTests(unittest.TestCase):
             with self.subTest(preserved=preserved):
                 self.assertIn(preserved, text)
 
+    def test_close_out_gate_page_contract(self):
+        text = read_skill("close-out")
+        gate = text[text.index("6. **Gate**") : text.index("7. **Execute Approved Items Only**")]
+        parts = ("**Outcome**", "**Decisions**", "**More than five**", "**Nothing to do**", "**Replies**")
+        positions = [gate.index(part) for part in parts]
+        self.assertEqual(positions, sorted(positions))
+        for phrase in (
+            "at most five, most consequential first",
+            "`Why:`",
+            "`Recommend:`",
+            "premise unverified",
+            "the exact `Text:`, verbatim",
+            "the `leave` items as a count only",
+            "accept every `draft` and `repo-edit` and hand each over in full. It writes and deletes nothing.",
+            "If ticket or branch items remain, list them and keep waiting",
+            "An unknown number stops and is named",
+            "`show C<n>`",
+            "nothing to close out",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, gate)
+
 
 class HardenedThinSkillsTests(unittest.TestCase):
     def test_research_web_contract(self):

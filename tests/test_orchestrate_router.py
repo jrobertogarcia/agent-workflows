@@ -79,6 +79,10 @@ def _valid_pr_draft(sha: str) -> str:
     )
 
 
+def _inventory(*kinds: str) -> str:
+    return "".join(f"## C{n}\nC{n}: {kind} — source — action\n\n" for n, kind in enumerate(kinds, 1))
+
+
 class TestPreBranchAndEscalation(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -925,6 +929,134 @@ class TestBudgetsBlockedCommentsAndCloseOut(unittest.TestCase):
         self.assertEqual(r5["action"], "DONE")
         self.assertEqual(r5["reason"], "archived")
         self.assertFalse(stack_dir(self.repo.state, self.stack_name).exists())
+
+    def _close_out(self, now: str = "2026-01-01T01:00:00Z", **kwargs: Any) -> dict[str, Any]:
+        return next_step(
+            self.repo.state, worktree=self.repo.work, repo_root=ROOT, stack_name=self.stack_name, now=now, **kwargs
+        )
+
+    def _close_out_stack(self, phase: str, inventory: str | None = None, **budgets: Any) -> Path:
+        stk = load_stack(self.repo.state, self.stack_name)
+        stk["phase"] = phase
+        stk["active_layer_index"] = None
+        stk["layers"][0]["status"] = "RELEASED"
+        stk["budgets"].update(budgets)
+        save_stack(self.repo.state, self.stack_name, stk, now="2026-01-01T00:00:00Z")
+        s_dir = stack_dir(self.repo.state, self.stack_name)
+        if inventory is not None:
+            (s_dir / "inventory.md").write_text(inventory, encoding="utf-8")
+        return s_dir
+
+    def _assert_waiting(self, action: dict[str, Any]) -> None:
+        self.assertEqual(action["action"], "ASK_HUMAN")
+        self.assertEqual(action["touchpoint"], "Close-out")
+        self.assertEqual(action["verbs"], ["approve", "approve <C1...>", "skip", "abandon"])
+        self.assertEqual(load_stack(self.repo.state, self.stack_name)["phase"], "WAITING_CLOSE_OUT_APPROVAL")
+
+    def test_close_out_bare_approve_waits_for_ticket_and_branch_items(self) -> None:
+        kinds = ("ticket-edit", "draft", "leave", "ticket-new", "repo-edit", "branch")
+        inventory = "## Links\n\n" + _inventory(*kinds)
+        for follow_up in ("approve C4", "skip"):
+            with self.subTest(follow_up=follow_up):
+                self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", inventory)
+                r = self._close_out(human_reply=" Approve ")
+                self._assert_waiting(r)
+                self.assertEqual(r["accepted_items"], ["C2", "C5"])
+                self.assertEqual(r["remaining_items"], ["C1", "C4", "C6"])
+                self.assertIn("Nothing was written", r["message"])
+
+                r2 = self._close_out(human_reply=follow_up)
+                if follow_up == "skip":
+                    self.assertEqual(r2["action"], "DONE")
+                    self.assertFalse(stack_dir(self.repo.state, self.stack_name).exists())
+                else:
+                    self.assertEqual(r2["step_id"], "tickets")
+                    self.assertIn("C4", r2["prompt"])
+                    self.assertNotIn("C1", r2["prompt"])
+
+    def test_close_out_bare_approve_finishes_without_ticket_or_branch_items(self) -> None:
+        self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", _inventory("draft", "repo-edit", "leave"))
+        r = self._close_out(human_reply="approve")
+        self.assertEqual(r["action"], "DONE")
+        self.assertEqual(r["accepted_items"], ["C1", "C2"])
+        self.assertTrue(Path(r["inventory_path"]).is_file())
+        self.assertFalse(stack_dir(self.repo.state, self.stack_name).exists())
+
+    def test_close_out_ambiguous_approvals_change_nothing(self) -> None:
+        self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", _inventory("draft"))
+        for reply in ("approve all", "approve looks good", "approve c1", "looks good"):
+            with self.subTest(reply=reply):
+                self._assert_waiting(self._close_out(human_reply=reply))
+
+    def test_close_out_items_with_unclear_kind_need_explicit_approval(self) -> None:
+        nested = "Text:\n````\n```\ncode\n```\n```\n````\n\n"
+        cases = {
+            "unknown kind": (_inventory("mystery"), ["C1"]),
+            "no kind line": ("## C1\nDestination: -\n", ["C1"]),
+            "two kinds": ("## C1\nC1: draft or ticket-new — source — action\n", ["C1"]),
+            "contradictory duplicate": (_inventory("ticket-new") + "## C1\nC1: leave — quoted — none\n", ["C1"]),
+            "after nested fence": (_inventory("draft") + nested + "## C2\nC2: ticket-new — source — action\n", ["C2"]),
+            "after unclosed fence": (_inventory("draft") + "```\n\n## C2\nC2: ticket-new — s — a\n", ["C2"]),
+        }
+        for name, (inventory, remaining) in cases.items():
+            with self.subTest(case=name):
+                self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", inventory)
+                r = self._close_out(human_reply="approve")
+                self._assert_waiting(r)
+                self.assertEqual(r["remaining_items"], remaining)
+
+    def test_close_out_bare_approve_never_archives_unreadable_inventory(self) -> None:
+        for inventory in (None, "## Links\n\nnone\n"):
+            with self.subTest(inventory=inventory):
+                self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", inventory)
+                r = self._close_out(human_reply="approve")
+                self._assert_waiting(r)
+                self.assertEqual(r["inventory_path"] is None, inventory is None)
+
+    def test_close_out_budget_restarts_for_preparation_and_ticket_writes(self) -> None:
+        spent = {"run_started_at": "2026-01-01T00:00:00Z", "dispatches_in_run": 30}
+        self._close_out_stack("CLOSE_OUT", **spent)
+        r = self._close_out(now="2026-01-03T00:00:00Z")
+        self.assertEqual((r["action"], r.get("step_id")), ("DISPATCH", "inventory"))
+
+        self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", _inventory("ticket-new", "ticket-new"), **spent)
+        r = self._close_out(now="2026-01-05T00:00:00Z", human_reply="approve C2")
+        self.assertEqual((r["action"], r.get("step_id")), ("DISPATCH", "tickets"))
+        self.assertIn("C2", r["prompt"])
+
+    def test_close_out_resolve_stays_within_the_session_budget(self) -> None:
+        self._close_out_stack("CLOSE_OUT", dispatches_in_run=30)
+        r = self._close_out(
+            step="inventory", worker_reply="Report: /tmp/i.md\nSummary: 1 item\nOpen items: 1\nResult: READY"
+        )
+        self.assertEqual((r["action"], r["reason"]), ("BLOCKED", "budget_exceeded"))
+
+    def test_close_out_page_is_replaced_and_returned(self) -> None:
+        s_dir = self._close_out_stack("CLOSE_OUT")
+        page = s_dir / "close-out.md"
+        page.write_text("stale\n", encoding="utf-8")
+        r = self._close_out(
+            step="inventory", worker_reply="Report: /tmp/i.md\nSummary: 1 item\nOpen items: 1\nResult: READY"
+        )
+        self.assertEqual(r["step_id"], "resolve")
+        self.assertIn(str(page), r["prompt"])
+        self.assertFalse(page.exists())
+
+        r = self._close_out(
+            step="resolve", worker_reply="Report: /tmp/r.md\nSummary: ok\nInventory changes: 0\nResult: SETTLED"
+        )
+        self._assert_waiting(r)
+        self.assertIsNone(r["page_path"])
+        self.assertIn(str(s_dir / "inventory.md"), r["message"])
+
+        page.write_text("page\n", encoding="utf-8")
+        r = self._close_out()
+        self.assertEqual(r["page_path"], str(page))
+        self.assertIn(str(page), r["message"])
+
+        r = self._close_out(step="tickets", worker_reply="Report: /tmp/t.md\nSummary: no access\nResult: STOPPED")
+        self._assert_waiting(r)
+        self.assertEqual((r["inventory_path"], r["page_path"]), (str(s_dir / "inventory.md"), str(page)))
 
     def test_budget_exceeded_transient_and_vacuous_resolve(self) -> None:
         # Budget breach before dispatch -> BLOCKED
