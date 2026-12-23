@@ -140,46 +140,49 @@ class ReviewSkillsContractTests(unittest.TestCase):
             with self.subTest(removed=removed):
                 self.assertNotIn(removed, text)
 
-    def test_review_pr_wires_prose_verification_for_author_facing_output_only(self):
+    def test_review_pr_references_write_prose_for_author_facing_output_only(self):
         text = (SKILLS_DIR / "review-pr" / "SKILL.md").read_text(encoding="utf-8")
         lowered = text.lower()
         self.assertNotRegex(text, r"\.\./write-prose/[^\s`]+\.md")
 
         for marker in (
-            "Voice Bank files",
-            "review-comment",
-            "~/.agent-workflows/voice/review-comment.md",
-            "../write-prose/scripts/voice_bank.py",
-            "select --profile review-comment --limit 3",
-            "../write-prose/scripts/lint_prose.py",
-            "--profile review-comment -",
-            "omit `--repo`",
-            "2–3 retries",
-            "prose-critic",
-            "5-point",
-            "at most 1 revision pass",
-            "re-lint once",
-            ">= 3",
+            "`write-prose`",
+            "~/.agent-workflows/voice.md",
             "Review Body",
+            "path:line",
+            "```suggestion",
+            "one thread per issue",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
-        for removed in ("Cursor", "Windsurf", "single-thread"):
-            with self.subTest(removed=removed):
-                self.assertNotIn(removed, text)
-
         for phrase in (
-            "never hard-block",
             "applies strictly to paste-ready author comments",
-            "strictly outside",
-            "never write to voice bank files",
-            "diff-anchored pr author",
+            "read-only style reference data",
+            "never write to it",
             "do not narrate the diff hunk",
             "keep investigation in reviewer context",
+            "standalone comments with no cross-references",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, lowered)
+
+        for retired in (
+            "lint_prose.py",
+            "voice_bank.py",
+            "prose-critic",
+            "voice bank",
+            "review-comment",
+            "omit `--repo`",
+            "2–3 retries",
+            "re-lint once",
+            "never hard-block",
+            "cursor",
+            "windsurf",
+            "single-thread",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, lowered)
 
 
 class VerificationSkillsContractTests(unittest.TestCase):
@@ -225,16 +228,7 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
             setup.install_global(SKILLS_DIR, config, self.fs)
         return config.home / ".claude" / "skills"
 
-    def _assert_write_prose_scripts_resolve(self, skills_target: Path) -> None:
-        for skill_name in ("create-pr", "review-pr"):
-            for script_name in ("lint_prose.py", "voice_bank.py"):
-                with self.subTest(skill=skill_name, script=script_name):
-                    resolved = skills_target / skill_name / ".." / "write-prose" / "scripts" / script_name
-                    expected = SKILLS_DIR / "write-prose" / "scripts" / script_name
-                    self.assertEqual(
-                        resolved.read_text(encoding="utf-8"),
-                        expected.read_text(encoding="utf-8"),
-                    )
+    def _assert_triage_script_resolves(self, skills_target: Path) -> None:
         triage_resolved = skills_target / "review-pr" / "scripts" / "triage_pr.py"
         triage_expected = SKILLS_DIR / "review-pr" / "scripts" / "triage_pr.py"
         self.assertEqual(
@@ -249,7 +243,7 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
         resolved = skills_target / "review-pr" / ".." / "review-branch" / "review-guidelines.md"
         self.assertTrue((skills_target / "review-pr").is_symlink())
         self.assertEqual(resolved.read_text(encoding="utf-8"), self.expected_guidelines)
-        self._assert_write_prose_scripts_resolve(skills_target)
+        self._assert_triage_script_resolves(skills_target)
 
     def test_install_global_copy_fallback_resolves_canonical_review_guidelines(self):
         with mock.patch("setup.os.symlink", side_effect=OSError("no symlink")):
@@ -258,7 +252,7 @@ class RealRepoGlobalInstallSharingTests(unittest.TestCase):
         self.assertFalse((skills_target / "review-pr").is_symlink())
         self.assertTrue((skills_target / "review-pr").is_dir())
         self.assertEqual(resolved.read_text(encoding="utf-8"), self.expected_guidelines)
-        self._assert_write_prose_scripts_resolve(skills_target)
+        self._assert_triage_script_resolves(skills_target)
 
 
 if __name__ == "__main__":

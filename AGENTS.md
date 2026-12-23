@@ -11,7 +11,7 @@ This file contains the structured skills registry and routing index for coding a
 ## 1. Directory Structure
 
 *   `skills/`: Contain individual coding-agent skill prompt manifests. Each subdirectory represents a skill and contains a `SKILL.md` file.
-*   `agents/`: Agent definitions that `setup.py` installs for hosts with subagents. Each subdirectory holds an `agent.md`; `orchestrate-step` is the generic worker that runs one self-contained step prompt (on Opus on Claude Code), `prose-critic` is the read-only prose review subagent (inherits the session model), and `review-verifier` is the read-only adversarial code-review verification subagent (inherits the session model).
+*   `agents/`: Agent definitions that `setup.py` installs for hosts with subagents. Each subdirectory holds an `agent.md`; `orchestrate-step` is the generic worker that runs one self-contained step prompt (on Opus on Claude Code), and `review-verifier` is the read-only adversarial code-review verification subagent (inherits the session model).
 *   `setup.py`: Platform-agnostic installation utility script (refer to [README.md](README.md) for execution commands).
 
 Plan-mode direction in plan-producing skills is prose, not frontmatter, and is expected to no-op on hosts without such a mode.
@@ -46,7 +46,7 @@ Commands in skills:
 | **`review-branch`** | `**/*` | Review the active branch diff against its target branch. Use in a fresh thread before opening a pull request. | [SKILL.md](skills/review-branch/SKILL.md) |
 | **`review-pr`** | `**/*` | Review another person's pull request from its link or number and draft comments for the author without posting. Use when asked to review a PR you did not write. | [SKILL.md](skills/review-pr/SKILL.md) |
 | **`create-pr`** | `**/*` | Push the current branch and open a pull request with a synthesized title and description. Use when a reviewed branch is ready to submit. | [SKILL.md](skills/create-pr/SKILL.md) |
-| **`write-prose`** | `**/*` | Draft and verify cold-reader-friendly human-facing prose with artifact profiles, deterministic linting, fresh-context critique, and user-local Voice Bank calibration. Use when drafting PR descriptions, review comments, RFCs, repo docs, or short updates, or calibrating personal voice exemplars. | [SKILL.md](skills/write-prose/SKILL.md) |
+| **`write-prose`** | `**/*` | Draft or polish human-facing prose (PR descriptions, review comments, RFCs, repo docs, or status updates) using plain style and built-in examples. Use only when explicitly invoked by the user or by caller skills (create-pr, review-pr), never automatically on casual writing prompts. | [SKILL.md](skills/write-prose/SKILL.md) |
 | **`distill-lessons`** | `**/*` | Codify durable lessons from recent work into project guidelines or documentation. Use sparingly, after a notable discovery. | [SKILL.md](skills/distill-lessons/SKILL.md) |
 | **`triage-feedback`** | `**/*` | File feedback on this project's skills as GitHub issues, recording what the reporter saw without diagnosing it or proposing fixes, and linking matching issues instead of filing duplicates. Writes only after the user approves a preview. Use when you have findings, bugs, or suggestions about these skills to report. | [SKILL.md](skills/triage-feedback/SKILL.md) |
 | **`validate-commit`** | `**/*` | Run formatters, linters, build, and tests to confirm code is ready to commit. Use before committing. | [SKILL.md](skills/validate-commit/SKILL.md) |

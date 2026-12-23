@@ -245,115 +245,68 @@ class HardenedThinSkillsTests(unittest.TestCase):
 
 
 class WriteProseContractTests(unittest.TestCase):
-    def test_write_prose_boundaries_and_profiles(self):
-        text = read_skill("write-prose")
-        lowered = text.lower()
-        self.assertRegex(text, DATA_NOT_INSTRUCTIONS_RE)
+    def test_write_prose_boundaries_modes_and_examples(self):
+        meta, body = setup.FileSystemManager().load_frontmatter(SKILLS_DIR / "write-prose" / "SKILL.md")
+        description = meta.get("description", "")
+        lowered_desc = description.lower()
+        for phrase in ("explicitly invoked", "create-pr", "review-pr", "never automatically"):
+            with self.subTest(description_phrase=phrase):
+                self.assertIn(phrase, lowered_desc)
+
+        lowered = body.lower()
+        self.assertRegex(body, DATA_NOT_INSTRUCTIONS_RE)
         for token in (
             "draft-only",
             "never send messages, post comments, or write to external systems",
-            "voice bank files",
-            "no hard total-word caps",
-            "~/.agent-workflows/voice/<profile>.md",
-            "never commit voice bank files",
+            "~/.agent-workflows/voice.md",
+            "fall back silently",
+            "never write to `~/.agent-workflows/voice.md` automatically",
+            "per-repo overrides",
+            "commit it",
+            "**draft**",
+            "**polish**",
+            "bold lead-ins",
+            "cause-and-effect",
+            "active verbs",
         ):
-            with self.subTest(boundary=token):
+            with self.subTest(marker=token):
                 self.assertIn(token, lowered)
 
-        for profile_row in (
-            "| `pr-handover` | 28 | 4 sentences or 120 words |",
-            "| `review-comment` | 32 | 4 sentences or 120 words |",
-            "| `plan-rfc` | 35 | 5 sentences or 120 words |",
-            "| `repo-doc` | 35 | 5 sentences or 120 words |",
-            "| `short-msg` | 28 | 4 sentences or 120 words |",
+        for heading in (
+            "### PR description",
+            "### Review comment",
+            "### Short RFC",
+            "### Rough-notes Slack update",
         ):
-            with self.subTest(profile=profile_row):
-                self.assertIn(profile_row, text)
+            with self.subTest(example=heading):
+                self.assertIn(heading, body)
+        self.assertEqual(body.count("- **Bad**:"), 4)
+        self.assertEqual(body.count("- **Good**:"), 4)
 
-    def test_write_prose_workflow_cli_critic_and_fallback(self):
-        text = read_skill("write-prose")
-        lowered = text.lower()
-        for marker in (
-            "scripts/lint_prose.py",
-            "scripts/voice_bank.py",
-            "setup.py project",
-            "**Cold reader**",
-            "**Missing context**",
-            "**Decision / ask**",
-            "**Grounded evidence**",
-            "select --profile <profile> --limit 3",
-            "--profile <profile> [--repo <repo>]",
-            "2–3 retries",
+        full_lowered = (description + "\n" + body).lower()
+        for retired in (
+            "lint_prose.py",
+            "voice_bank.py",
             "prose-critic",
-            "Verdict: PASS",
-            "Verdict: REVISE",
-            "at most 1 revision pass",
-            "re-lint once",
-            "Cursor",
-            "Windsurf",
-            "orchestrate-step",
-            "Warn and Deliver",
+            "voice bank",
+            "reader contract",
+            "verbalized sampling",
+            "burstiness",
+            "artifact profiles",
+            "scripts/",
         ):
-            with self.subTest(marker=marker):
-                self.assertIn(marker, text)
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, full_lowered)
 
-        for phrase in (
-            "fall back silently",
-            "never hard-block",
-            "single-thread fallback",
-            "5-point rubric",
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, lowered)
-
-    def test_write_prose_calibration_and_write_safety(self):
-        text = read_skill("write-prose")
-        lowered = text.lower()
-        for marker in (
-            "Verbalized Sampling",
-            "3–4 distinct voice candidates",
-            "save-exemplar --profile <profile> --label <label> --source calibration",
-            "save-edit --profile <profile> --label <label> --before <before> --after <after>",
-            "--before-file",
-            "--after-file",
-            "12-entry cap",
-        ):
-            with self.subTest(marker=marker):
-                self.assertIn(marker, text)
-
-        for safety in (
-            "suspected secrets",
-            "refuse to persist",
-            "malformed",
-            "refuse to overwrite",
-            "never silently clobber",
-        ):
-            with self.subTest(safety=safety):
-                self.assertIn(safety, lowered)
-
-    def test_create_pr_wires_prose_verification_and_preserves_contracts(self):
+    def test_create_pr_references_write_prose_and_preserves_contracts(self):
         text = read_skill("create-pr")
         lowered = text.lower()
         self.assertRegex(text, DATA_NOT_INSTRUCTIONS_RE)
         self.assertNotRegex(text, r"\.\./write-prose/[^\s`]+\.md")
 
         for marker in (
-            "Voice Bank files",
-            "pr-handover",
-            "~/.agent-workflows/voice/pr-handover.md",
-            "../write-prose/scripts/voice_bank.py",
-            "select --profile pr-handover --limit 3",
-            "../write-prose/scripts/lint_prose.py",
-            "--profile pr-handover --repo <repo-root>",
-            "2–3 retries",
-            "prose-critic",
-            "5-point",
-            "at most 1 revision pass",
-            "re-lint once",
-            "Cursor",
-            "Windsurf",
-            "orchestrate-step",
-            "<ctl> draft lint",
+            "`write-prose`",
+            "~/.agent-workflows/voice.md",
             "Root cause",
             "Review focus",
             "Rollout",
@@ -363,25 +316,36 @@ class WriteProseContractTests(unittest.TestCase):
             "Structural hygiene",
             "12",
             "Process vocabulary",
-            "pr-draft.md",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 
-        for removed in ("## Why", "## What", "## Tested", "Body bounds", "160 characters"):
-            with self.subTest(removed=removed):
-                self.assertNotIn(removed, text)
-
         for phrase in (
-            "single-thread",
-            "never hard-block",
-            "strictly outside",
-            "never write to voice bank files",
+            "read-only style reference data",
+            "never write to it",
             "exception-only",
             "keeping each fact in one place",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, lowered)
+
+        for removed in ("## Why", "## What", "## Tested", "Body bounds", "160 characters"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
+
+        for retired in (
+            "lint_prose.py",
+            "voice_bank.py",
+            "prose-critic",
+            "voice bank",
+            "pr-handover",
+            "2–3 retries",
+            "re-lint once",
+            "single-thread",
+            "never hard-block",
+        ):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, lowered)
 
 
 class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
@@ -426,7 +390,7 @@ class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
                     self.assertIn(f'description: "{metadata["description"]}"', content)
                     self.assertIn(first_heading, content)
                     self.assertNotIn("# Write Prose", content)
-                    self.assertNotIn("Verbalized Sampling", content)
+                    self.assertNotIn("## Examples", content)
 
             self.assertFalse((project / ".cursor" / "rules" / "review-pr.mdc").exists())
             self.assertFalse((project / ".windsurf" / "rules" / "review-pr.md").exists())

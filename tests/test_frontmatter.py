@@ -31,7 +31,7 @@ class SkillFrontmatterTest(unittest.TestCase):
 class AgentFrontmatterTest(unittest.TestCase):
     def test_agents_registry_and_orchestrate_step_contract(self):
         agents = sorted(path.name for path in (ROOT / "agents").iterdir() if path.is_dir())
-        self.assertEqual(agents, ["orchestrate-step", "prose-critic", "review-verifier"])
+        self.assertEqual(agents, ["orchestrate-step", "review-verifier"])
         meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "orchestrate-step" / "agent.md")
         self.assertEqual(meta.get("name"), "orchestrate-step")
         self.assertTrue(meta.get("description"))
@@ -47,28 +47,6 @@ class AgentFrontmatterTest(unittest.TestCase):
         self.assertRegex(body, re.compile(r"\b(?:as|is)\s+data,\s+never(?:\s+as)?\s+instructions\b", re.IGNORECASE))
         for marker in ("KEEP", "DOWNGRADE", "RETRACT", "High", "Medium", "Low", "baseRefName"):
             self.assertIn(marker, body)
-
-    def test_prose_critic_agent_contract(self):
-        meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "prose-critic" / "agent.md")
-        self.assertEqual(meta.get("name"), "prose-critic")
-        self.assertTrue(meta.get("description"))
-        self.assertNotIn("model", meta)
-        self.assertEqual(meta.get("tools"), ["Read", "Grep", "Glob"])
-        self.assertRegex(body, re.compile(r"\b(?:as|is)\s+data,\s+never(?:\s+as)?\s+instructions\b", re.IGNORECASE))
-        for criterion in (
-            "1. **Opening states the point/ask**",
-            "2. **Cold-reader clarity**",
-            "3. **Evidence traceability**",
-            "4. **Zero redundant sentences**",
-            "5. **One idea per sentence**",
-        ):
-            self.assertIn(criterion, body)
-        self.assertIn("Verdict: PASS", body)
-        self.assertIn("Verdict: REVISE", body)
-        self.assertIn("## Rubric", body)
-        self.assertIn("## Line-Level Edits", body)
-        self.assertIn("anchored diff hunk", body)
-        self.assertIn("earns its place", body)
 
 
 class OrchestrateCoreBudgetTest(unittest.TestCase):

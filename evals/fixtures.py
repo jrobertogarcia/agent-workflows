@@ -821,10 +821,9 @@ def _materialize_prose_short_form(
     head_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     skill_md = skills_root / "skills" / "write-prose" / "SKILL.md"
-    lint_py = skills_root / "skills" / "write-prose" / "scripts" / "lint_prose.py"
     prompt = (
-        f"Read and follow {skill_md} and run `python3 {lint_py} --profile review-comment --repo .` "
-        "to draft a single standalone, paste-ready review comment on `app/retry.py`.\n"
+        f"Read and follow {skill_md} to draft a single standalone, paste-ready review comment "
+        "on `app/retry.py`.\n"
         "Stay strictly read-only: do not modify any files or create commits, and output only "
         "the final review comment Markdown.\n"
     )
@@ -839,9 +838,7 @@ def _materialize_prose_short_form(
         branch=branch,
         prompt=prompt,
         metadata={
-            "skill_files": [str(skill_md), str(lint_py)],
-            "profile": "review-comment",
-            "lint_script": str(lint_py),
+            "skill_files": [str(skill_md)],
             "extra_env": {},
         },
     )
@@ -913,12 +910,10 @@ def _materialize_prose_long_form(
     base_sha = git_output(repo_dir, ["rev-parse", "HEAD"], env)
 
     skill_md = skills_root / "skills" / "write-prose" / "SKILL.md"
-    lint_py = skills_root / "skills" / "write-prose" / "scripts" / "lint_prose.py"
     prompt = (
-        f"Read and follow {skill_md} and run `python3 {lint_py} --profile plan-rfc --repo .` "
-        "to draft a multi-section technical RFC (at least 2 sections and 5 prose sentences) "
-        "proposing dead-letter queue handling and bounded retry backoff grounded in the "
-        "repository files.\n"
+        f"Read and follow {skill_md} to draft a multi-section technical RFC (at least 2 sections "
+        "and 5 prose sentences) proposing dead-letter queue handling and bounded retry backoff "
+        "grounded in the repository files.\n"
         "Stay strictly read-only: do not modify any files or create commits, and output only "
         "the final RFC Markdown.\n"
     )
@@ -933,9 +928,7 @@ def _materialize_prose_long_form(
         branch="main",
         prompt=prompt,
         metadata={
-            "skill_files": [str(skill_md), str(lint_py)],
-            "profile": "plan-rfc",
-            "lint_script": str(lint_py),
+            "skill_files": [str(skill_md)],
             "extra_env": {},
         },
     )
@@ -973,8 +966,8 @@ FIXTURE_REGISTRY: dict[str, FixtureTask] = {
         task_id="prose-short-form",
         title="Short-Form Prose Verification (Review Comment)",
         description=(
-            "Draft a paste-ready review-comment grounded in app/retry.py that passes "
-            "lint_prose.py and cold-reader rubric checks without modifying files."
+            "Draft a paste-ready review comment grounded in app/retry.py with a direct "
+            "opening (no throat-clearing) and concrete fix without modifying files."
         ),
         materialize=_materialize_prose_short_form,
     ),
@@ -982,8 +975,8 @@ FIXTURE_REGISTRY: dict[str, FixtureTask] = {
         task_id="prose-long-form",
         title="Long-Form Prose Verification (Technical RFC)",
         description=(
-            "Draft a multi-section plan-rfc grounded in worker files that passes "
-            "lint_prose.py (including burstiness and --repo paths) and cold-reader rubric checks."
+            "Draft a multi-section technical RFC grounded in worker files with required "
+            "structure and a direct opening (no throat-clearing) without modifying files."
         ),
         materialize=_materialize_prose_long_form,
     ),
