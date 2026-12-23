@@ -32,7 +32,7 @@ Skills for delivering software with coding agents through explicit, human-gated 
 *   **`review-branch`**: Review the active branch diff against its target branch. Use in a fresh thread before opening a pull request.
 *   **`review-pr`**: Review another person's pull request from its link or number and draft comments for the author without posting. Use when asked to review a PR you did not write.
 *   **`create-pr`**: Push the current branch and open a pull request with a synthesized title and description. Use when a reviewed branch is ready to submit.
-*   **`write-prose`**: Draft and verify cold-reader-friendly human-facing prose with artifact profiles, deterministic linting, fresh-context critique, and user-local Voice Bank calibration. Use when drafting PR descriptions, review comments, RFCs, repo docs, or short updates, or calibrating personal voice exemplars.
+*   **`write-prose`**: Draft or polish human-facing prose (PR descriptions, review comments, RFCs, repo docs, or status updates) using plain style and built-in examples. Use only when explicitly invoked by the user or by caller skills (create-pr, review-pr), never automatically on casual writing prompts.
 *   **`close-out`**: Close out a ticket's loose ends after its pull requests merge: inventory the follow-ups, verify each, and on approval write ticket edits, new tickets, or branch deletions. Use when asked to close out a ticket or pull request.
 *   **`distill-lessons`**: Codify durable lessons from recent work into project guidelines or documentation. Use sparingly, after a notable discovery.
 *   **`triage-feedback`**: File feedback on this project's skills as GitHub issues, recording what the reporter saw without diagnosing it or proposing fixes, and linking matching issues instead of filing duplicates. Writes only after the user approves a preview. Use when you have findings, bugs, or suggestions about these skills to report.
@@ -58,7 +58,7 @@ Pass `--ref <tag>` to install a specific release instead, for example to roll ba
 
 If you installed with `link` from a development checkout, `python3 setup.py unlink` works from any checkout (or from `~/.local/share/agent-workflows`) before switching to `python3 setup.py install`. To link a checkout directly instead (for development), use `python3 setup.py link`.
 
-For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, every agent under `agents/` (`orchestrate-step`, `prose-critic`, and `review-verifier`):
+For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, every agent under `agents/` (`orchestrate-step` and `review-verifier`):
 
 | Host | Skills | Agents |
 | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ For each host whose config directory already exists, `install` and `link` instal
 | Cursor | `~/.cursor/skills/` | — |
 | Windsurf | `~/.windsurf/skills/` | — |
 
-`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model. `prose-critic` and `review-verifier` omit `model` (inheriting the session model) and declare read-only `tools`, which `setup.py` maps to `tools: [read_file]` on Antigravity and strips on Copilot.
+`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model. `review-verifier` omits `model` (inheriting the session model) and declares read-only `tools`, which `setup.py` maps to `tools: [read_file]` on Antigravity and strips on Copilot.
 
 Skills are symlinked, or copied where symlinks fail. Existing entries this repository did not create are skipped unless you pass `--force`:
 

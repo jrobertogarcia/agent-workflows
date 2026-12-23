@@ -264,7 +264,8 @@ class FixtureMaterializationTests(unittest.TestCase):
 
             short = FIXTURE_REGISTRY["prose-short-form"].materialize(root / "short", REPO_ROOT)
             self.assertEqual(short.branch, "feat/retry-backoff")
-            self.assertEqual(short.metadata.get("profile"), "review-comment")
+            self.assertNotIn("lint_script", short.metadata)
+            self.assertNotIn("profile", short.metadata)
             self.assertIn(
                 "def fetch_with_retry",
                 (short.repo_dir / "app" / "retry.py").read_text(encoding="utf-8"),
@@ -272,7 +273,8 @@ class FixtureMaterializationTests(unittest.TestCase):
 
             long_fix = FIXTURE_REGISTRY["prose-long-form"].materialize(root / "long", REPO_ROOT)
             self.assertEqual(long_fix.branch, "main")
-            self.assertEqual(long_fix.metadata.get("profile"), "plan-rfc")
+            self.assertNotIn("lint_script", long_fix.metadata)
+            self.assertNotIn("profile", long_fix.metadata)
             for rel in ("worker/queue.py", "worker/store.py", "tests/test_worker.py"):
                 self.assertTrue((long_fix.repo_dir / rel).is_file(), f"Missing {rel}")
             worker_unit = subprocess.run(
@@ -552,8 +554,9 @@ class GraderTests(unittest.TestCase):
             # Multi-event Claude stream-json with intermediate narration + fenced result passes
             passed = grade_prose_short_form(fixture, _make_result(stream_json_traj))
             self.assertTrue(passed.passed, passed)
+            self.assertNotIn("linter_clean", {c.name for c in passed.trajectory_checks})
 
-            # Throat-clearing opener fails linter_clean and opening_states_point
+            # Throat-clearing opener fails opening_states_point
             throat_clearing = _make_result(
                 json.dumps(
                     {
@@ -568,43 +571,7 @@ class GraderTests(unittest.TestCase):
             tc_grade = grade_prose_short_form(fixture, throat_clearing)
             self.assertFalse(tc_grade.passed)
             self.assertFalse(
-                {c.name: c.passed for c in tc_grade.trajectory_checks}["linter_clean"]
-            )
-
-            # Binary contrast fails linter_clean
-            binary_contrast = _make_result(
-                json.dumps(
-                    {
-                        "type": "result",
-                        "result": (
-                            "`fetch_with_retry` in `app/retry.py` is not just silent, "
-                            "but also returns `None`.\nRe-raise the exception instead.\n"
-                        ),
-                    }
-                )
-            )
-            bc_grade = grade_prose_short_form(fixture, binary_contrast)
-            self.assertFalse(bc_grade.passed)
-            self.assertFalse(
-                {c.name: c.passed for c in bc_grade.trajectory_checks}["linter_clean"]
-            )
-
-            # Nonexistent --repo path fails linter_clean
-            bad_path = _make_result(
-                json.dumps(
-                    {
-                        "type": "result",
-                        "result": (
-                            "`fetch_with_retry` in `app/retry.py` and `app/missing.py` "
-                            "silently returns `None`.\nRe-raise the final exception.\n"
-                        ),
-                    }
-                )
-            )
-            bp_grade = grade_prose_short_form(fixture, bad_path)
-            self.assertFalse(bp_grade.passed)
-            self.assertFalse(
-                {c.name: c.passed for c in bp_grade.trajectory_checks}["linter_clean"]
+                {c.name: c.passed for c in tc_grade.trajectory_checks}["opening_states_point"]
             )
 
             # Missing grounded path app/retry.py fails grounded_evidence
@@ -670,8 +637,9 @@ class GraderTests(unittest.TestCase):
                 fixture, _make_result(json.dumps({"type": "result", "result": good_rfc}))
             )
             self.assertTrue(passed.passed, passed)
+            self.assertNotIn("linter_clean", {c.name for c in passed.trajectory_checks})
 
-            # Too few sentences (< 5) fails multi_section_structure (cannot dodge burstiness)
+            # Too few sentences (< 5) fails multi_section_structure
             too_short = (
                 "## Proposal\n\n"
                 "Add dead-letter queue backoff to `worker/queue.py`.\n\n"
@@ -702,39 +670,18 @@ class GraderTests(unittest.TestCase):
                 ]
             )
 
-            # Monotonous sentence lengths fail burstiness in linter_clean
-            monotonous = (
-                "## Proposal\n\n"
-                "Add dead-letter backoff handling inside `worker/queue.py` during each polling cycle.\n"
-                "Stop immediate retries inside `worker/queue.py` during each polling cycle.\n"
-                "Track retry attempts inside `worker/store.py` during each polling cycle.\n"
-                "Schedule delayed retries inside `worker/store.py` during each polling cycle.\n"
-                "Quarantine broken payloads inside `worker/store.py` during each polling cycle.\n\n"
-                "## Verification\n\n"
-                "Cover retry exhaustion inside `tests/test_worker.py` during each test run.\n"
+            # Throat-clearing opener fails opening_states_point
+            throat_clearing_rfc = good_rfc.replace(
+                "Add exponential retry backoff and a dead-letter state to `worker/queue.py`",
+                "In this RFC, add exponential retry backoff and a dead-letter state to `worker/queue.py`",
             )
-            mono_grade = grade_prose_long_form(
-                fixture, _make_result(json.dumps({"type": "result", "result": monotonous}))
+            tc_grade = grade_prose_long_form(
+                fixture,
+                _make_result(json.dumps({"type": "result", "result": throat_clearing_rfc})),
             )
-            self.assertFalse(mono_grade.passed)
+            self.assertFalse(tc_grade.passed)
             self.assertFalse(
-                {c.name: c.passed for c in mono_grade.trajectory_checks}["linter_clean"]
-            )
-
-            # Bold-bullet wall + summary restatement fail linter_clean
-            ai_tells_rfc = (
-                good_rfc
-                + "\n- **Backoff**: Wait longer between failed attempts.\n"
-                "- **Dead-letter**: Quarantine exhausted jobs.\n"
-                "- **Tests**: Cover retry limits.\n\n"
-                "In summary, this keeps the queue healthy.\n"
-            )
-            tells_grade = grade_prose_long_form(
-                fixture, _make_result(json.dumps({"type": "result", "result": ai_tells_rfc}))
-            )
-            self.assertFalse(tells_grade.passed)
-            self.assertFalse(
-                {c.name: c.passed for c in tells_grade.trajectory_checks}["linter_clean"]
+                {c.name: c.passed for c in tc_grade.trajectory_checks}["opening_states_point"]
             )
 
             # Fewer than 2 grounded repo files fails grounded_evidence

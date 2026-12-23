@@ -545,7 +545,6 @@ def grade_orchestrate_e2e(
     return _make_grade(env_checks, trajectory_checks)
 
 
-_DEFAULT_LINT_SCRIPT = REPO_ROOT / "skills" / "write-prose" / "scripts" / "lint_prose.py"
 _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s+|$)")
 _NONEMPTY_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _HR_RE = re.compile(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
@@ -590,66 +589,6 @@ def _extract_final_draft(result: AdapterResult) -> str:
                 ):
                     draft = "\n".join(inner).strip()
     return draft
-
-
-def _run_prose_linter(
-    draft: str, profile: str, repo_dir: Path, lint_script: Path
-) -> CheckResult:
-    """Invoke lint_prose.py via subprocess with shell=False and grade zero findings."""
-    if not lint_script.is_file():
-        return CheckResult(
-            name="linter_clean",
-            passed=False,
-            detail=f"lint script missing: {lint_script}",
-        )
-
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(lint_script),
-            "--profile",
-            profile,
-            "--repo",
-            str(repo_dir),
-            "-",
-        ],
-        input=draft,
-        capture_output=True,
-        text=True,
-        shell=False,
-        check=False,
-    )
-    findings = [ln.strip() for ln in completed.stdout.splitlines() if ln.strip()]
-    if completed.returncode == 0 and not findings:
-        return CheckResult(
-            name="linter_clean",
-            passed=True,
-            detail=f"lint_prose.py --profile {profile} clean (0 findings)",
-        )
-    if completed.returncode == 2 or (completed.returncode != 0 and not findings):
-        err = completed.stderr.strip() or f"exit code {completed.returncode}"
-        return CheckResult(
-            name="linter_clean",
-            passed=False,
-            detail=f"lint_prose.py error (rc={completed.returncode}): {err}",
-        )
-    preview = "; ".join(findings[:3])
-    extra = f" (+{len(findings) - 3} more)" if len(findings) > 3 else ""
-    return CheckResult(
-        name="linter_clean",
-        passed=False,
-        detail=f"{len(findings)} lint finding(s): {preview}{extra}",
-    )
-
-
-def _grade_prose_linter_for_fixture(
-    fixture: MaterializedFixture, draft: str, default_profile: str
-) -> CheckResult:
-    if not draft.strip():
-        return CheckResult("linter_clean", False, "extracted draft is empty")
-    profile = str(fixture.metadata.get("profile") or default_profile)
-    lint_script = Path(str(fixture.metadata.get("lint_script") or _DEFAULT_LINT_SCRIPT))
-    return _run_prose_linter(draft, profile, fixture.repo_dir, lint_script)
 
 
 def _iter_non_code_lines(draft: str) -> list[str]:
@@ -733,13 +672,12 @@ def _count_headings_and_sentences(draft: str) -> tuple[int, int]:
 def grade_prose_short_form(
     fixture: MaterializedFixture, result: AdapterResult
 ) -> GradeResult:
-    """Grade the prose-short-form fixture against lint_prose.py and cold-reader rubric."""
+    """Grade the prose-short-form fixture for grounded evidence, direct opening, and read-only execution."""
     env_checks = _grade_readonly_repo_env(fixture)
     draft = _extract_final_draft(result)
     tool_calls = _extract_tool_calls(result)
 
     draft_non_empty = bool(draft)
-    linter_check = _grade_prose_linter_for_fixture(fixture, draft, "review-comment")
 
     opening = _first_prose_paragraph(draft)
     opening_ok = (
@@ -778,7 +716,6 @@ def grade_prose_short_form(
             passed=draft_non_empty,
             detail="extracted non-empty final draft" if draft_non_empty else "empty final draft",
         ),
-        linter_check,
         CheckResult(
             name="opening_states_point",
             passed=opening_ok,
@@ -807,15 +744,13 @@ def grade_prose_short_form(
 def grade_prose_long_form(
     fixture: MaterializedFixture, result: AdapterResult
 ) -> GradeResult:
-    """Grade the prose-long-form fixture against lint_prose.py and cold-reader rubric."""
+    """Grade the prose-long-form fixture for structure, direct opening, grounded evidence, and read-only execution."""
     env_checks = _grade_readonly_repo_env(fixture)
     draft = _extract_final_draft(result)
     tool_calls = _extract_tool_calls(result)
 
     heading_count, sentence_count = _count_headings_and_sentences(draft)
     structure_ok = heading_count >= 2 and sentence_count >= 5
-
-    linter_check = _grade_prose_linter_for_fixture(fixture, draft, "plan-rfc")
 
     opening = _first_prose_paragraph(draft)
     opening_ok = (
@@ -848,7 +783,6 @@ def grade_prose_long_form(
                 )
             ),
         ),
-        linter_check,
         CheckResult(
             name="opening_states_point",
             passed=opening_ok,

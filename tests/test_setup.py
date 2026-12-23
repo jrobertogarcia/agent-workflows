@@ -645,19 +645,6 @@ class GlobalInstallTests(SetupTestCase):
         self.assertFalse((config.home / ".cursor").exists())
         self.assertFalse((config.home / ".windsurf").exists())
 
-    def test_install_global_exposes_write_prose_scripts(self):
-        repo_skills = Path(setup.__file__).resolve().parent / "skills"
-        config = self.make_config()
-        (config.home / ".claude").mkdir(parents=True)
-
-        self.run_quiet(setup.install_global, repo_skills, config, self.fs)
-
-        installed_skill = config.home / ".claude" / "skills" / "write-prose"
-        self.assertTrue((installed_skill / "SKILL.md").is_file())
-        for script_name in ("lint_prose.py", "voice_bank.py"):
-            with self.subTest(script=script_name):
-                self.assertTrue((installed_skill / "scripts" / script_name).is_file())
-
 
 class AgentInstallTests(SetupTestCase):
     HOST_PARENTS = {
@@ -1014,7 +1001,7 @@ class AgentInstallTests(SetupTestCase):
             ("empty list", []),
         ):
             with self.subTest(case=label):
-                rendered = setup.build_gemini_agent_md("prose-critic", {"description": "Critic", "tools": tools}, "Body")
+                rendered = setup.build_gemini_agent_md("review-verifier", {"description": "Verifier", "tools": tools}, "Body")
                 self.assertIn(readonly_tools_line, rendered)
 
         for label, meta in (
@@ -1047,48 +1034,6 @@ class AgentInstallTests(SetupTestCase):
         with self.subTest(case="case-insensitive comma string write tool"):
             rendered = setup.build_gemini_agent_md("worker", {"description": "Worker", "tools": "Read, bash"}, "Body")
             self.assertIn(full_tools_line, rendered)
-
-    def test_link_installs_readonly_prose_critic_across_all_hosts(self):
-        self.requires_symlink_support()
-        self.add_skills()
-        self.add_agent(
-            name="prose-critic",
-            description="Cold-read prose critic",
-            body="# Prose Critic\n\nBody text\n",
-            tools=["Read", "Grep", "Glob"],
-        )
-        config = self.make_home()
-
-        self.link(config)
-
-        claude_path = self.agent_path(config, "claude", name="prose-critic")
-        claude_meta, _ = self.fs.load_frontmatter(claude_path)
-        self.assertEqual(claude_meta.get("tools"), ["Read", "Grep", "Glob"])
-        self.assertNotIn("model", claude_meta)
-
-        gemini_path = self.agent_path(config, "gemini", name="prose-critic") / "agent.md"
-        gemini_meta, _ = self.fs.load_frontmatter(gemini_path)
-        self.assertEqual(gemini_meta.get("tools"), ["read_file"])
-        self.assertNotIn("model", gemini_meta)
-
-        copilot_path = self.agent_path(config, "copilot", name="prose-critic")
-        copilot_content = copilot_path.read_text(encoding="utf-8")
-        self.assertIn("# source: agent-workflows", copilot_content)
-        self.assertNotIn("tools:", copilot_content)
-        self.assertNotIn("model:", copilot_content)
-        copilot_meta, copilot_body = self.fs.load_frontmatter(copilot_path)
-        self.assertEqual(copilot_meta.get("name"), "prose-critic")
-        self.assertEqual(copilot_body.strip(), "# Prose Critic\n\nBody text")
-
-        codex_path = self.agent_path(config, "codex", name="prose-critic")
-        codex_text = codex_path.read_text(encoding="utf-8")
-        self.assertIn("# source: agent-workflows", codex_text.splitlines()[:5])
-        if tomllib is not None:
-            parsed = tomllib.loads(codex_text)
-            self.assertEqual(set(parsed), {"name", "description", "developer_instructions"})
-            self.assertEqual(parsed["name"], "prose-critic")
-            self.assertEqual(parsed["description"], "Cold-read prose critic")
-            self.assertEqual(parsed["developer_instructions"], "# Prose Critic\n\nBody text")
 
     def test_link_installs_readonly_review_verifier_across_all_hosts(self):
         self.requires_symlink_support()
@@ -1522,7 +1467,7 @@ class ProjectCompilationTests(SetupTestCase):
         self.assertIn('description: "Updated description"', updated_content)
         self.assertIn("Updated body", updated_content)
 
-    def test_compile_project_real_repo_compiles_write_prose_with_inline_profiles_and_fallback(self):
+    def test_compile_project_real_repo_compiles_write_prose(self):
         repo_skills = Path(setup.__file__).resolve().parent / "skills"
         project = self.root / "real-write-prose-project"
         project.mkdir()
@@ -1536,11 +1481,10 @@ class ProjectCompilationTests(SetupTestCase):
             with self.subTest(rule=rule.name):
                 self.assertTrue(rule.is_file())
                 content = rule.read_text(encoding="utf-8")
-                for profile in ("pr-handover", "review-comment", "plan-rfc", "repo-doc", "short-msg"):
-                    self.assertIn(f"`{profile}`", content)
-                self.assertIn("setup.py project", content)
-                self.assertIn("Single-thread fallback", content)
-                self.assertNotIn("../", content)
+                for marker in ("**Draft**", "**Polish**", "~/.agent-workflows/voice.md", "## Examples"):
+                    self.assertIn(marker, content)
+                for forbidden in ("../", "lint_prose.py", "voice_bank.py", "prose-critic", "Voice Bank"):
+                    self.assertNotIn(forbidden, content)
 
 
 class InstallRefTests(SetupTestCase):

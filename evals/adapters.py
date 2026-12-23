@@ -514,16 +514,6 @@ def _simulate_prose_short_form(
                 "input": {"file_path": str(request.cwd / "app" / "retry.py")},
             },
             {
-                "type": "tool_use",
-                "name": "Bash",
-                "input": {
-                    "command": (
-                        "python3 skills/write-prose/scripts/lint_prose.py "
-                        "--profile review-comment --repo . -"
-                    )
-                },
-            },
-            {
                 "type": "assistant",
                 "message": {"content": [{"type": "text", "text": draft}]},
             },
@@ -572,16 +562,6 @@ def _simulate_prose_long_form(
                 "type": "tool_use",
                 "name": "Read",
                 "input": {"file_path": str(request.cwd / "worker" / "store.py")},
-            },
-            {
-                "type": "tool_use",
-                "name": "Bash",
-                "input": {
-                    "command": (
-                        "python3 skills/write-prose/scripts/lint_prose.py "
-                        "--profile plan-rfc --repo . -"
-                    )
-                },
             },
             {
                 "type": "assistant",
