@@ -31,7 +31,7 @@ Commands in skills:
 
 | Skill Name (Identifier) | Target Globs | Focus & Prompt Trigger Condition | Prompt Manifest |
 | :--- | :--- | :--- | :--- |
-| **`research-web`** | `**/*` | Research current best practices and trade-offs from authoritative sources. Use when a decision needs external evidence. | [SKILL.md](skills/research-web/SKILL.md) |
+| **`research-web`** | `**/*` | Research how people handle a problem in practice, current best practices, and trade-offs, from official and independent sources. Use when a decision needs external evidence or the user asks something like 'how do people handle this?', not for quick factual lookups. | [SKILL.md](skills/research-web/SKILL.md) |
 | **`review-story`** | `**/*` | Audit a user story for gaps, conflicts, and missing detail. Use before planning or implementing a requirement. | [SKILL.md](skills/review-story/SKILL.md) |
 | **`root-cause`** | `**/*` | Investigate an issue to identify its root cause with evidence before proposing fixes. Use when debugging. | [SKILL.md](skills/root-cause/SKILL.md) |
 | **`resolve-open-items`** | `**/*` | Research each open item (a question, conflict, review finding, or PR comment) from the available sources and return what it settled with evidence and the few decisions that need you. Use when a story review, plan, alignment check, or review leaves open items, before asking the human. | [SKILL.md](skills/resolve-open-items/SKILL.md) |

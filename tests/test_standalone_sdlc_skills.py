@@ -154,6 +154,31 @@ class SdlcAndRolloutTelemetryTests(unittest.TestCase):
 
 
 class HardenedThinSkillsTests(unittest.TestCase):
+    def test_research_web_contract(self):
+        text = read_skill("research-web")
+        for phrase in (
+            "3. **Search and Read Widely**",
+            "4. **Report**",
+            "at least eight different pages",
+            "at most a third",
+            "do not count",
+            "Hacker News",
+            "GitHub issues or discussions",
+            "page you opened",
+            "could not be opened",
+            "500 words",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+        metadata, _ = setup.FileSystemManager().load_frontmatter(SKILLS_DIR / "research-web" / "SKILL.md")
+        description = metadata["description"]
+        self.assertIn("how do people handle this?", description)
+        self.assertIn("not for quick factual lookups", description)
+        for doc in ("README.md", "AGENTS.md"):
+            with self.subTest(doc=doc):
+                self.assertIn(description, (REPO_ROOT / doc).read_text(encoding="utf-8"))
+
     def test_review_story_contract(self):
         text = read_skill("review-story")
         lowered = text.lower()
