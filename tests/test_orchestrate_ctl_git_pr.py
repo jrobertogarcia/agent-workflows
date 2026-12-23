@@ -765,6 +765,8 @@ class ReleasePlumbingTests(unittest.TestCase):
                 if args[:2] == ["stack", "link"]:
                     link_called["called"] = True
                     return _completed(args, 0, "")
+                if args[:1] == ["api"] and args[1].endswith("stacks?pull_request=10"):
+                    return _completed(args, 0, "[]")
                 if args[:1] == ["api"] and "stacks?pull_request=11" in args[1]:
                     return _completed(
                         args,
@@ -829,6 +831,8 @@ class ReleasePlumbingTests(unittest.TestCase):
                 if args[:2] == ["stack", "link"]:
                     link_args_seen.append(args)
                     return _completed(args, 0, "")
+                if args[:1] == ["api"] and args[1].endswith("stacks?pull_request=10"):
+                    return _completed(args, 0, "[]")
                 if args[:1] == ["api"] and "stacks?pull_request=11" in args[1]:
                     return _completed(
                         args,
@@ -887,6 +891,83 @@ class ReleasePlumbingTests(unittest.TestCase):
             self.assertEqual(res["status"], "HALT", res)
             self.assertEqual(res["reason"], "release_check_failed")
             self.assertFalse(link_called["called"])
+
+    def _release_stacked(
+        self, tmp: Path, *, parent_stack: subprocess.CompletedProcess[str] | None = None, **kwargs: Any
+    ) -> tuple[dict[str, Any], list[list[str]], str]:
+        """Release feat/l1 (PR 11) onto feat/l0; return the result, gh calls, and remote feat/l1 refs."""
+        _, work = _init_repo_with_origin(tmp)
+        _git(work, "switch", "-c", "feat/l1")
+        tip = _commit_file(work, "l1.txt", "v1\n", "l1 commit")
+        draft_file = self._write_draft(tmp / "pr-draft.md", tip)
+        calls: list[list[str]] = []
+
+        def fake_gh(args: list[str], cwd: str | Path) -> subprocess.CompletedProcess[str]:
+            calls.append(args)
+            if args[:2] == ["pr", "view"]:
+                if ["pr", "create"] not in [c[:2] for c in calls]:
+                    return _completed(args, 1, "", "no pull requests found")
+                pr = {
+                    "number": 11,
+                    "state": "OPEN",
+                    "baseRefName": "feat/l0",
+                    "headRefOid": tip,
+                    "isDraft": False,
+                    "url": "https://github.com/org/repo/pull/11",
+                }
+                return _completed(args, 0, json.dumps(pr))
+            if args[:2] in (["pr", "create"], ["stack", "link"]):
+                return _completed(args, 0, "")
+            if args[:1] == ["api"] and args[1].endswith("stacks?pull_request=10") and parent_stack:
+                return parent_stack
+            if args[:1] == ["api"] and args[1].endswith("stacks?pull_request=11"):
+                prs = [{"number": 9}, {"number": 10}, {"number": 11}]
+                return _completed(args, 0, json.dumps([{"number": 22, "pull_requests": prs}]))
+            return _completed(args, 1, "", f"unexpected: {args}")
+
+        res = run_release(
+            work,
+            "feat/l1",
+            "feat/l0",
+            tip,
+            draft_file,
+            trunk="main",
+            target_is_layer=True,
+            gh_runner=fake_gh,
+            **kwargs,
+        )
+        return res, calls, _git(work, "ls-remote", "origin", "refs/heads/feat/l1")
+
+    def test_missing_stack_prs_halts_before_push(self) -> None:
+        for kwargs in ({}, {"unmerged_prs": [10]}, {"parent_pr": 10}, {"push_only": True}):
+            with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as tmpdir:
+                res, calls, remote = self._release_stacked(Path(tmpdir), **kwargs)
+                self.assertEqual((res["status"], res.get("reason")), ("HALT", "missing_stack_prs"), res)
+                self.assertEqual(remote, "")
+                self.assertEqual([c[:2] for c in calls], [["pr", "view"]])
+
+    def test_existing_stack_with_merged_pr_is_extended_by_stack_number(self) -> None:
+        prs = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z"}, {"number": 10, "merged_at": None}]
+        parent_stack = _completed([], 0, json.dumps([{"number": 22, "pull_requests": prs}]))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res, calls, _ = self._release_stacked(
+                Path(tmpdir), parent_stack=parent_stack, unmerged_prs=[10], parent_pr=10
+            )
+        self.assertEqual(res["status"], "OK", res)
+        self.assertEqual([c for c in calls if c[0] == "stack"], [["stack", "link", "22", "11"]])
+
+    def test_stack_lookup_failure_halts_without_linking(self) -> None:
+        for parent_stack in (
+            _completed([], 1, "", "HTTP 500"),
+            _completed([], 0, "not json"),
+            _completed([], 0, '{"message": "unexpected"}'),
+        ):
+            with self.subTest(stdout=parent_stack.stdout), tempfile.TemporaryDirectory() as tmpdir:
+                res, calls, _ = self._release_stacked(
+                    Path(tmpdir), parent_stack=parent_stack, unmerged_prs=[10], parent_pr=10
+                )
+                self.assertEqual((res["status"], res.get("reason")), ("HALT", "stack_link_failed"), res)
+                self.assertEqual([c for c in calls if c[0] == "stack"], [])
 
 
 class CommentsFetchTests(unittest.TestCase):
