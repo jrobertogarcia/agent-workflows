@@ -55,10 +55,10 @@ S/stacks/<name>/requirements.md S/<branch>/plan.md
 S/stacks/<name>/roadblocks.md   S/<branch>/handover.md
 S/stacks/<name>/resolve.md      S/<branch>/roadblocks.md
 S/stacks/<name>/decisions.md    S/<branch>/fix-input.md
-S/stacks/<name>/reports/        S/<branch>/plan-feedback.md
-S/archive/<UTC>-<name>/         S/<branch>/pr-draft.md
-                                S/<branch>/resolve.md
-                                S/<branch>/review.md
+S/stacks/<name>/inventory.md    S/<branch>/plan-feedback.md
+S/stacks/<name>/close-out.md    S/<branch>/pr-draft.md
+S/stacks/<name>/reports/        S/<branch>/resolve.md
+S/archive/<UTC>-<name>/         S/<branch>/review.md
                                 S/<branch>/comments.md
                                 S/<branch>/replies.md
                                 S/<branch>/reports/
