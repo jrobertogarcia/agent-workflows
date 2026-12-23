@@ -69,7 +69,7 @@ _SLUG_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _ADDRESS_RE = re.compile(r"^address\s+#?(\d+)(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
 _REOPEN_RE = re.compile(r"^reopen(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
 _APPROVE_ITEMS_RE = re.compile(r"\bC(\d+)\b")
-_INVENTORY_ITEM_RE = re.compile(r"^##\s+C(\d+)\b", re.MULTILINE)
+_INVENTORY_ITEM_RE = re.compile(r"^##\s+C(\d+)\b.*\n?(?:C\1:[ \t]*([a-z-]+)[ \t]+[—–-][ \t])?", re.MULTILINE)
 _FIX_TIER_RE = re.compile(r"^fix\s+(small|large)\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
 _FIX_NUMS_RE = re.compile(r"^fix\s+([\d,\s]+)$", re.IGNORECASE)
 _REDRAFT_RE = re.compile(r"^redraft(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
@@ -3889,6 +3889,63 @@ def _route_blocked(
     )
 
 
+def _inventory_items(text: str) -> dict[str, str]:
+    """Map each `## C<n>` heading to its kind, or "" when the kind is absent, unreadable, or contradictory."""
+    items: dict[str, str] = {}
+    # Fences are not skipped: a nested one would hide the item after it, and a quoted heading only adds an extra item.
+    for number, kind in _INVENTORY_ITEM_RE.findall(text):
+        item = f"C{number}"
+        items[item] = kind if items.get(item, kind) == kind else ""
+    return items
+
+
+def _ask_close_out(
+    state_root: Path,
+    stack: dict[str, Any],
+    message: str | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    s_dir = stack_dir(state_root, stack["stack_name"])
+    inventory = s_dir / "inventory.md"
+    page = s_dir / "close-out.md"
+    if message is None:
+        review = page if page.is_file() else inventory
+        message = f"Review close-out at {review}. Reply `approve`, `approve C1 ...`, or `skip` to archive."
+    return _ask_human(
+        "Close-out",
+        message,
+        ["approve", "approve <C1...>", "skip", "abandon"],
+        stack_name=stack["stack_name"],
+        phase="WAITING_CLOSE_OUT_APPROVAL",
+        unattended=bool(stack.get("unattended")),
+        inventory_path=str(inventory) if inventory.is_file() else None,
+        page_path=str(page) if page.is_file() else None,
+        **extra,
+    )
+
+
+def _finish_close_out(
+    state_root: Path,
+    stack: dict[str, Any],
+    message: str,
+    *,
+    now: datetime | str | None,
+    **extra: Any,
+) -> dict[str, Any]:
+    arch = archive_stack(state_root, stack["stack_name"], now=now)
+    inventory = Path(arch["archive_dir"]) / "stack" / "inventory.md"
+    return _done_action(
+        "archived",
+        message=message,
+        stack_name=stack["stack_name"],
+        phase=stack["phase"],
+        unattended=bool(stack.get("unattended")),
+        inventory_path=str(inventory) if inventory.is_file() else None,
+        archive=arch,
+        **extra,
+    )
+
+
 def _route_close_out(
     state_root: Path,
     stack: dict[str, Any],
@@ -3907,9 +3964,12 @@ def _route_close_out(
     phase = stack["phase"]
     reports_dir = s_dir / "reports"
     inv_path = s_dir / "inventory.md"
+    page_path = s_dir / "close-out.md"
 
     if phase == "CLOSE_OUT":
         if worker_reply is None:
+            # The run's own budget is usually spent by the time its pull requests merge.
+            reset_budgets(state_root, stack_name, now=now)
             layer_dirs = [str(branch_dir(state_root, lyr["branch"])) for lyr in stack.get("layers", [])]
             return _emit_dispatch(
                 state_root,
@@ -3949,15 +4009,10 @@ def _route_close_out(
                 shutil.copyfile(eff_report, inv_path)
             else:
                 atomic_write_text(inv_path, worker_reply.rstrip("\n") + "\n")
+            page_path.unlink(missing_ok=True)
             if parsed["open_items"] == 0:
-                arch = archive_stack(state_root, stack_name, now=now)
-                return _done_action(
-                    "archived",
-                    message=f"No close-out follow-ups; archived stack {stack_name}.",
-                    stack_name=stack_name,
-                    phase="CLOSE_OUT",
-                    unattended=unattended,
-                    archive=arch,
+                return _finish_close_out(
+                    state_root, stack, f"No close-out follow-ups; archived stack {stack_name}.", now=now
                 )
             return _emit_dispatch(
                 state_root,
@@ -3969,6 +4024,7 @@ def _route_close_out(
                 phase="CLOSE_OUT",
                 unattended=unattended,
                 inputs={"inventory": str(inv_path), "source": str(inv_path), "item_kind": "close-out"},
+                options={"page_path": str(page_path)},
                 purpose="close-out",
                 now=now,
             )
@@ -4001,89 +4057,72 @@ def _route_close_out(
             stack = load_stack(state_root, stack_name)
             stack["phase"] = "WAITING_CLOSE_OUT_APPROVAL"
             save_stack(state_root, stack_name, stack, now=now)
-            return _ask_human(
-                "Close-out",
-                f"Review close-out inventory at {inv_path}. Reply `approve C1 ...` or `skip` to archive.",
-                ["approve <C1...>", "skip", "abandon"],
-                stack_name=stack_name,
-                phase="WAITING_CLOSE_OUT_APPROVAL",
-                unattended=unattended,
-                inventory_path=str(inv_path),
-            )
+            return _ask_close_out(state_root, stack)
 
     # WAITING_CLOSE_OUT_APPROVAL
     if worker_reply is not None:
         eff_report = Path(report_path) if report_path else None
         parsed = parse_worker_reply("tickets", worker_reply, report_path=eff_report)
         if parsed.get("transient") or parsed.get("stopped"):
-            return _ask_human(
-                "Close-out",
-                "Ticket writes did not complete; retry or skip to archive.",
-                ["approve <C1...>", "skip", "abandon"],
-                stack_name=stack_name,
-                phase="WAITING_CLOSE_OUT_APPROVAL",
-                unattended=unattended,
+            return _ask_close_out(
+                state_root, stack, "Ticket writes did not complete; approve the items again or `skip` to archive."
             )
-        arch = archive_stack(state_root, stack_name, now=now)
-        return _done_action(
-            "archived",
-            message=f"Close-out complete; archived stack {stack_name}.",
-            stack_name=stack_name,
-            phase="WAITING_CLOSE_OUT_APPROVAL",
-            unattended=unattended,
+        return _finish_close_out(
+            state_root,
+            stack,
+            f"Close-out complete; archived stack {stack_name}.",
+            now=now,
             tickets=parsed.get("tickets", {}),
-            archive=arch,
         )
 
     if not human_reply or not human_reply.strip():
-        return _ask_human(
-            "Close-out",
-            f"Review close-out inventory at {inv_path}. Reply `approve C1 ...` or `skip` to archive.",
-            ["approve <C1...>", "skip", "abandon"],
-            stack_name=stack_name,
-            phase="WAITING_CLOSE_OUT_APPROVAL",
-            unattended=unattended,
-            inventory_path=str(inv_path),
-        )
+        return _ask_close_out(state_root, stack)
 
     reply = human_reply.strip()
     low = reply.lower()
     if low in ("skip", "archive"):
-        arch = archive_stack(state_root, stack_name, now=now)
-        return _done_action(
-            "archived",
-            message=f"Skipped close-out items; archived stack {stack_name}.",
-            stack_name=stack_name,
-            phase="WAITING_CLOSE_OUT_APPROVAL",
-            unattended=unattended,
-            archive=arch,
+        return _finish_close_out(
+            state_root, stack, f"Skipped close-out items; archived stack {stack_name}.", now=now
         )
 
-    if low.startswith("approve"):
-        requested = [f"C{m}" for m in _APPROVE_ITEMS_RE.findall(reply)]
-        if not requested:
-            arch = archive_stack(state_root, stack_name, now=now)
-            return _done_action(
-                "archived",
-                message=f"Approved close-out with no ticket items; archived stack {stack_name}.",
-                stack_name=stack_name,
-                phase="WAITING_CLOSE_OUT_APPROVAL",
-                unattended=unattended,
-                archive=arch,
+    items = _inventory_items(inv_path.read_text(encoding="utf-8")) if inv_path.is_file() else {}
+    if low == "approve":
+        if not items:
+            return _ask_close_out(
+                state_root, stack, f"No close-out items could be read from {inv_path}; nothing was written or archived."
             )
-        inv_text = inv_path.read_text(encoding="utf-8") if inv_path.is_file() else ""
-        known = {f"C{m}" for m in _INVENTORY_ITEM_RE.findall(inv_text)}
-        unmatched = [item for item in requested if item not in known]
+        accepted = [item for item, kind in items.items() if kind in ("draft", "repo-edit")]
+        remaining = [item for item, kind in items.items() if kind not in ("draft", "repo-edit", "leave")]
+        if remaining:
+            return _ask_close_out(
+                state_root,
+                stack,
+                f"Accepted: {', '.join(accepted) or 'none'}. Nothing was written. "
+                f"Still waiting: {', '.join(remaining)}. Reply `approve {', '.join(remaining)}` "
+                "(or only the ones you want), or `skip` to archive.",
+                accepted_items=accepted,
+                remaining_items=remaining,
+            )
+        return _finish_close_out(
+            state_root,
+            stack,
+            f"Approved close-out; nothing was written. Archived stack {stack_name}.",
+            now=now,
+            accepted_items=accepted,
+        )
+
+    requested = [f"C{m}" for m in _APPROVE_ITEMS_RE.findall(reply)]
+    if low.startswith("approve") and requested:
+        unmatched = [item for item in requested if item not in items]
         if unmatched:
-            return _ask_human(
-                "Close-out",
-                f"Unknown close-out item(s): {', '.join(unmatched)}. Known items: {', '.join(sorted(known)) or 'none'}.",
-                ["approve <C1...>", "skip", "abandon"],
-                stack_name=stack_name,
-                phase="WAITING_CLOSE_OUT_APPROVAL",
-                unattended=unattended,
+            return _ask_close_out(
+                state_root,
+                stack,
+                f"Unknown close-out item(s): {', '.join(unmatched)}. Known items: {', '.join(items) or 'none'}.",
                 unmatched_items=unmatched,
             )
+        # Approval can come days after the inventory.
+        reset_budgets(state_root, stack_name, now=now)
         return _emit_dispatch(
             state_root,
             step_id="tickets",
@@ -4097,13 +4136,8 @@ def _route_close_out(
             now=now,
         )
 
-    return _ask_human(
-        "Close-out",
-        "Reply `approve C1 ...`, `skip`, or `abandon`.",
-        ["approve <C1...>", "skip", "abandon"],
-        stack_name=stack_name,
-        phase="WAITING_CLOSE_OUT_APPROVAL",
-        unattended=unattended,
+    return _ask_close_out(
+        state_root, stack, "Nothing changed. Reply `approve`, `approve C1 ...`, `skip`, or `abandon`."
     )
 
 
