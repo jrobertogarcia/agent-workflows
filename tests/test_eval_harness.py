@@ -711,26 +711,15 @@ class GraderTests(unittest.TestCase):
                         grounded,
                     )
 
-            attempts_opening = good_rfc.replace(
-                "Add exponential retry backoff and a dead-letter state to `worker/queue.py` "
-                "so poison jobs stop starving the polling loop.",
-                "Cap job attempts in `worker/queue.py` so broken payloads stop starving the loop.",
-            ).replace("Today, failed jobs retry immediately.\n", "")
-            attempts_opening = attempts_opening.replace("the loop.\nEvery", "the loop.\n\nEvery")
-            attempts_grade = grade_prose_long_form(
-                fixture, _make_result(json.dumps({"type": "result", "result": attempts_opening}))
-            )
-            self.assertTrue(
-                {c.name: c.passed for c in attempts_grade.trajectory_checks}["opening_states_point"]
-            )
-
             # A metadata line is not the opening; the paragraph after it still is
+            section = "## Proposal\n\n"
+            metadata = f"**Status:** Draft\n\n{section}"
             for case, text, opening_ok in (
-                ("metadata then proposal", good_rfc, True),
-                ("metadata then throat-clearing", throat_clearing_rfc, False),
+                ("attempts", good_rfc.replace(section, f"{section}Cap job attempts at five.\n\n"), True),
+                ("metadata then proposal", good_rfc.replace(section, metadata), True),
+                ("metadata then throat-clearing", throat_clearing_rfc.replace(section, metadata), False),
             ):
                 with self.subTest(case=case):
-                    text = text.replace("## Proposal\n\n", "**Status:** Draft\n\n## Proposal\n\n")
                     grade = grade_prose_long_form(
                         fixture, _make_result(json.dumps({"type": "result", "result": text}))
                     )
