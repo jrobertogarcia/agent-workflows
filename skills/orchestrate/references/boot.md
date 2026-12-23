@@ -10,7 +10,7 @@ Read on every invocation and touchpoint reply after Guard in `SKILL.md`. Extends
    - `status`: run `python3 <ctl> status [--stack <name>]` (read-only: no lock, no writes) and stop.
    - `LOCATED`: acquire lock via `python3 <ctl> lock acquire --stack <name>` (halt on `LOCKED`; `--force` only on explicit human request). Release via `python3 <ctl> lock release --stack <name>` before stopping or exiting.
    - `PROVISIONAL`: resume via `python3 <ctl> next --provisional <path> ...`, or handle `attend` (`python3 <ctl> attend --provisional <path>`) / `abandon <provisional path>`.
-   - `AMBIGUOUS`: ask which stack (or new run) is meant.
+   - `AMBIGUOUS`: ask which stack (or new run) is meant. Exception: on `stack_branch_conflict`, do not ask when the message is `<name> close-out` or a reply to that stack's close-out stop, and `python3 <ctl> status --stack <name>` shows every layer `RELEASED`. Repeat `locate` with `--branch ""`, then pass `--stack <name> --branch ""` on every `<ctl> next` call.
    - `NOT_FOUND`: `address <PR>` bootstraps untracked PR state first (`<operations>`) before calling `<ctl> next`; `abandon <provisional path>` per below. Verbs (`narrow`, `register`, `reopen`, `close-out`, `attend`, `abandon`) are never requirements—ask for stack name. Else start a new run via `python3 <ctl> next --requirement "<text>"` (or `--requirement-file <path>`).
    - `HALT`: report and stop.
    - **Restore**: in a fresh thread or after compaction, read `decisions.md` in full before acting.

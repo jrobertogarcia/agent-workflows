@@ -16,6 +16,7 @@ SCRIPTS_DIR = ROOT / "skills" / "orchestrate" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from boot import locate  # noqa: E402
 from paths import branch_dir, stack_dir  # noqa: E402
 from router import next_step  # noqa: E402
 from state import load_stack, load_state, new_stack, new_state, save_stack, save_state  # noqa: E402
@@ -1111,6 +1112,19 @@ class TestBudgetsBlockedCommentsAndCloseOut(unittest.TestCase):
         self._assert_waiting(r)
         self.assertEqual(self._scan(), [])
         self.assertEqual((self.repo.work / "README.md").read_text(encoding="utf-8"), "uncommitted\n")
+
+    def test_close_out_reply_works_from_another_runs_branch(self) -> None:
+        self._prepare_from_scan(branch="")
+        self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", _inventory("ticket-new", "ticket-new"))
+        reply = f"{self.stack_name} approve C2"
+        loc = locate(self.repo.state, message=reply, worktree=self.repo.work)
+        self.assertEqual(loc["reason"], "stack_branch_conflict")
+
+        loc = locate(self.repo.state, message=reply, current_branch="", worktree=self.repo.work)
+        self.assertEqual((loc["status"], loc["remainder"]), ("LOCATED", "approve C2"))
+        r = self._close_out(branch="", human_reply=loc["remainder"])
+        self.assertEqual((r["action"], r.get("step_id")), ("DISPATCH", "tickets"))
+        self.assertIn("C2", r["prompt"])
 
     def test_watch_does_not_repeat_failed_or_empty_preparations(self) -> None:
         cases = {
