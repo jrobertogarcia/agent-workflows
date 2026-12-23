@@ -34,19 +34,19 @@ Draft or polish human-facing prose in a single pass so a reader gets the point o
 
 ### Review comment
 
-- **Bad**: In `app/retry.py`, this helper catches `Exception` and returns `None`. It is important to improve error handling for better observability and robustness. Consider revisiting this logic.
-- **Good**: Returning `None` here hides network and programming errors from callers, so upstream jobs fail silently. Narrow the catch to transient transport errors and re-raise the final exception once retries run out.
+- **Bad**: In `clients/shipping.py`, this calls `requests.get(url)` without a timeout. It is important to improve resilience and reliability. Consider revisiting this logic.
+- **Good**: Calling `requests.get(url)` without a timeout lets a stalled carrier endpoint tie up the calling thread indefinitely. Pass `timeout=(5, 15)` (or a shared client default) so hung sockets fail fast and release the thread.
 
 ### Short RFC
 
-- **Bad**: This document provides a holistic overview of our queue reliability initiative. In order to improve robustness, scalability, and maintainability, we should add backoff and dead-lettering.
-  - **Overview**: Jobs fail sometimes.
-  - **Benefits**: Better uptime.
+- **Bad**: This document provides a holistic overview of our cache optimization initiative. In order to improve scalability, efficiency, and maintainability, we should add size limits and eviction.
+  - **Overview**: The cache grows over time.
+  - **Benefits**: Better memory usage.
   - **Next Steps**: Ship it.
-- **Good**: Add capped exponential backoff and a `dead_letter` state to `worker/queue.py` so failing payloads stop starving healthy jobs.
-  - **Backoff**: Store `attempts` and `next_run_at` in `store.py` so `claim_next_job` only selects due rows.
-  - **Exhaustion**: Move jobs to `dead_letter` after 5 failed attempts and log the last error once.
-  - **Open question**: Should operators replay dead-letter rows via CLI or a periodic job?
+- **Good**: Cap the in-memory thumbnail cache at 256 MB and evict least-recently-used entries in `media/cache.py` so traffic spikes stop exhausting pod memory.
+  - **Tracking**: Record entry byte sizes and last-access timestamps in `index.py` so `evict_to_fit` drops the oldest unused items before inserting new ones.
+  - **Bypass**: Skip caching items larger than 8 MB and log one warning with the asset key so a single oversized file cannot flush hot entries.
+  - **Open question**: Should the 256 MB cap be fixed in config or derived from the container memory limit?
 
 ### Rough-notes Slack update
 
