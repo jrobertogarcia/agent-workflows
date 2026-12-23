@@ -17,6 +17,12 @@ SEQUENTIAL_RESOLVE_OVERRIDE = (
     "(caller override for resolve-open-items step 3)."
 )
 
+CLOSE_OUT_READ_ONLY = (
+    "The worktree may be the human's own checkout with uncommitted work: change nothing in the worktree, "
+    "run no git command that writes (`git fetch` included), and skip your clean-tree restore. "
+    "It may also be behind the merge: check file premises on the trunk with `gh api` GET, or mark \"premise unverified\"."
+)
+
 _INPUT_LABELS: dict[str, str] = {
     "requirements": "requirements.md",
     "stack_resolve": "stack resolve.md",
@@ -161,6 +167,7 @@ def _resolve_instructions(repo_root: str | Path, options: dict[str, Any]) -> lis
             "An item whose premise fails gets `Recommend: skip` and the reason. "
             "Second-to-last line: `Inventory changes: <n>`."
         )
+        parts.append(CLOSE_OUT_READ_ONLY)
     elif purpose == "triage":
         parts.append(
             "Keep numbering. Check each comment at `HEAD` (including outdated). "
@@ -317,12 +324,15 @@ def _step_instructions(
             "Inventory follow-ups from handover, `roadblocks.md`, `review.md` `defer`, `resolve.md`, and `## Out of scope` lines in all reports (`prev/` included). "
             "Mark `CLOSED` layers 'not shipped'; add one `branch` item per `MERGED` layer with a local branch. "
             "Shape: `## Links` (+ `Missing links:`), then `## C<n>` (`C<n>: <kind> — <source> — <action>`, `Destination:`, `Read:`, `Links:`, `Missing links:`, `Text:`). "
-            "Second-to-last line: `Open items: <n>`."
+            "If a ticket cannot be read, never drop it: add a `draft` item `check <KEY> by hand`, marked \"premise unverified\". "
+            "Second-to-last line: `Open items: <n>`.",
+            CLOSE_OUT_READ_ONLY,
         ]
     if step_id == "tickets":
         return [
             "Write only named approved items in order; skip items recorded `written`/`mismatch` in `tickets-previous.md`. "
-            "Closing lines: `C<n>: <written|mismatch|skipped|draft> <URL or ->`."
+            "Closing lines: `C<n>: <written|mismatch|skipped|draft> <URL or ->`.",
+            CLOSE_OUT_READ_ONLY,
         ]
     raise ValueError(f"Unsupported step_id: {step_id!r}")
 

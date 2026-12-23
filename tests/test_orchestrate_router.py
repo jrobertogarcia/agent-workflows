@@ -16,9 +16,11 @@ SCRIPTS_DIR = ROOT / "skills" / "orchestrate" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from boot import locate  # noqa: E402
 from paths import branch_dir, stack_dir  # noqa: E402
 from router import next_step  # noqa: E402
 from state import load_stack, load_state, new_stack, new_state, save_stack, save_state  # noqa: E402
+from watch import enable, scan  # noqa: E402
 
 
 def _run_git(cwd: Path, args: list[str]) -> str:
@@ -1057,6 +1059,88 @@ class TestBudgetsBlockedCommentsAndCloseOut(unittest.TestCase):
         r = self._close_out(step="tickets", worker_reply="Report: /tmp/t.md\nSummary: no access\nResult: STOPPED")
         self._assert_waiting(r)
         self.assertEqual((r["inventory_path"], r["page_path"]), (str(s_dir / "inventory.md"), str(page)))
+
+    def _scan(self) -> list[dict[str, Any]]:
+        merged = json.dumps({"state": "MERGED", "url": "https://example.com/10", "closedAt": "2026-01-02T00:00:00Z"})
+        return scan(
+            self.repo.root, gh_runner=lambda args, cwd: subprocess.CompletedProcess(args, 0, merged, "")
+        )["ready"]
+
+    def _prepare_from_scan(self, **kwargs: Any) -> dict[str, Any]:
+        """Start close-out from a scan, with the checkout dirty and on another run's active branch."""
+        enable(self.repo.root, now="2026-01-01T00:00:00Z")
+        self._close_out_stack("LAYERS")
+        stk = load_stack(self.repo.state, self.stack_name)
+        stk["git_common_dir"] = str(self.repo.work / ".git")
+        save_stack(self.repo.state, self.stack_name, stk)
+        other = [{"index": 0, "branch": "feat/other", "scope": "", "pr": None, "status": "ACTIVE"}]
+        save_stack(
+            self.repo.state, "other", new_stack("other", "main", phase="LAYERS", layers=other, active_layer_index=0)
+        )
+        _run_git(self.repo.work, ["switch", "-C", "feat/other"])
+        (self.repo.work / "README.md").write_text("uncommitted\n", encoding="utf-8")
+
+        (run,) = self._scan()
+        return next_step(
+            run["state_root"],
+            worktree=run["worktree"],
+            repo_root=ROOT,
+            stack_name=run["stack_name"],
+            pr_states=run["pr_states"],
+            now="2026-01-03T00:00:00Z",
+            **kwargs,
+        )
+
+    def test_watch_prepares_a_run_once(self) -> None:
+        self.assertEqual(self._prepare_from_scan()["detail"]["status"], "AMBIGUOUS")
+
+        r = self._prepare_from_scan(branch="")
+        self.assertEqual((r["action"], r.get("step_id")), ("DISPATCH", "inventory"))
+        self.assertEqual(len(self._scan()), 1, "an interrupted preparation is picked up again")
+
+        r = self._close_out(
+            branch="",
+            step="inventory",
+            worker_reply="Report: /tmp/i.md\nSummary: 1 item\nOpen items: 1\nResult: READY",
+        )
+        self.assertEqual(r["step_id"], "resolve")
+        r = self._close_out(
+            branch="",
+            step="resolve",
+            worker_reply="Report: /tmp/r.md\nSummary: ok\nInventory changes: 0\nResult: SETTLED",
+        )
+        self._assert_waiting(r)
+        self.assertEqual(self._scan(), [])
+        self.assertEqual((self.repo.work / "README.md").read_text(encoding="utf-8"), "uncommitted\n")
+
+    def test_close_out_reply_works_from_another_runs_branch(self) -> None:
+        self._prepare_from_scan(branch="")
+        self._close_out_stack("WAITING_CLOSE_OUT_APPROVAL", _inventory("ticket-new", "ticket-new"))
+        reply = f"{self.stack_name} approve C2"
+        loc = locate(self.repo.state, message=reply, worktree=self.repo.work)
+        self.assertEqual(loc["reason"], "stack_branch_conflict")
+
+        loc = locate(self.repo.state, message=reply, current_branch="", worktree=self.repo.work)
+        self.assertEqual((loc["status"], loc["remainder"]), ("LOCATED", "approve C2"))
+        r = self._close_out(branch="", human_reply=loc["remainder"])
+        self.assertEqual((r["action"], r.get("step_id")), ("DISPATCH", "tickets"))
+        self.assertIn("C2", r["prompt"])
+
+    def test_watch_does_not_repeat_failed_or_empty_preparations(self) -> None:
+        cases = {
+            "Report: /tmp/i.md\nSummary: no access\nResult: STOPPED": "BLOCKED",
+            "Report: /tmp/i.md\nSummary: none\nOpen items: 0\nResult: READY": "DONE",
+        }
+        for reply, action in cases.items():
+            with self.subTest(action=action):
+                self._prepare_from_scan(branch="")
+                r = self._close_out(branch="", step="inventory", worker_reply=reply)
+                self.assertEqual(r["action"], action)
+                self.assertEqual(self._scan(), [])
+                if action == "BLOCKED":
+                    stk = load_stack(self.repo.state, self.stack_name)
+                    stk["blocked"] = None
+                    save_stack(self.repo.state, self.stack_name, stk)
 
     def test_budget_exceeded_transient_and_vacuous_resolve(self) -> None:
         # Budget breach before dispatch -> BLOCKED

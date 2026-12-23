@@ -59,6 +59,7 @@ from state import (  # noqa: E402
     transition_state,
 )
 from status import format_status_text, get_status  # noqa: E402
+from watch import enable, scan  # noqa: E402
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -329,6 +330,12 @@ def _cmd_boot(args: argparse.Namespace) -> int:
             now=args.now,
         )
     )
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    if args.subcmd == "enable":
+        return _emit(enable(args.home, now=args.now))
+    return _emit(scan(args.home))
 
 
 def _cmd_archive(args: argparse.Namespace) -> int:
@@ -664,6 +671,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bd.add_argument("--stack", required=True)
     p_bd.add_argument("--skip-base-check", action="store_true")
 
+    # watch
+    p_watch = sub.add_parser("watch", help="Find finished runs to prepare close-out for, across repositories")
+    sp_watch = p_watch.add_subparsers(dest="subcmd", required=True)
+    for action in ("enable", "scan"):
+        sp_watch.add_parser(action).add_argument("--home", default="~/.agent-workflows")
+
     # archive
     p_arch = sub.add_parser("archive", help="Archive stack and branch state into S/archive/")
     p_arch.add_argument("--stack", required=True)
@@ -802,6 +815,7 @@ def main(argv: list[str] | None = None) -> int:
         "attend": _cmd_attend,
         "near-miss": _cmd_near_miss,
         "boot": _cmd_boot,
+        "watch": _cmd_watch,
         "archive": _cmd_archive,
         "status": _cmd_status,
         "draft": _cmd_draft,

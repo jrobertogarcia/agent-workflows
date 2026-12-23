@@ -26,6 +26,7 @@ KNOWN_REFS = {
     "dispatch",
     "touchpoints",
     "operations",
+    "watch",
 }
 
 
@@ -168,6 +169,7 @@ class OrchestrateContractInvariantsTests(unittest.TestCase):
             "release run",
             "comments fetch",
             "restack",
+            "watch scan",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, combined)
