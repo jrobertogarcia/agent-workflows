@@ -4,7 +4,7 @@
 This file contains the structured skills registry and routing index for coding agents using this repository.
 
 *   **For Human Onboarding & Installation**: Refer to [README.md](README.md).
-*   **For Agentic Engineering Lifecycle & Thread Boundary Guidelines**: Refer to [LIFECYCLE.md](LIFECYCLE.md).
+*   **For Agentic Engineering Lifecycle & Thread Boundary Guidelines**: Refer to [docs/lifecycle.md](docs/lifecycle.md).
 
 ---
 
@@ -22,7 +22,7 @@ Plan-mode direction in plan-producing skills is prose, not frontmatter, and is e
 
 Below is the structured list of the 21 core skills managed by this repository. Coding agents should trigger these prompts when performing the corresponding lifecycle tasks.
 
-Frontmatter `description` in each SKILL.md is authoritative; keep this table and README in sync when editing descriptions.
+Frontmatter `description` in each SKILL.md is authoritative; keep this table in verbatim sync when editing descriptions, and update `docs/skills.md` and `README.md` when skills are added or removed.
 
 Commands in skills:
 - Pin the exact command only for irreversible or remote-visible actions (push, force or reset, PR create) and for commands whose output is parsed (`--json` fields).

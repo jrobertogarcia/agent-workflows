@@ -665,10 +665,11 @@ class OrphanCleanupTests(SetupTestCase):
 
 
 class RegistryDescriptionSyncTests(unittest.TestCase):
-    """AGENTS.md declares frontmatter `description` authoritative; these guard the mirrors of it."""
+    """AGENTS.md declares frontmatter `description` authoritative; human docs cover every skill."""
 
     AGENTS_ROW = re.compile(r"^\|\s*\*\*`([a-z0-9-]+)`\*\*\s*\|[^|]*\|\s*(.+?)\s*\|[^|]*\|\s*$")
-    BULLET = re.compile(r"^\*\s+\*\*`([a-z0-9-]+)`\*\*:\s*(.+?)\s*$")
+    DOCS_SKILL_ROW = re.compile(r"^\|\s*\*\*`([a-z0-9-]+)`\*\*\s*\|[^|]*\|\s*\[SKILL\.md\]\(\.\./skills/([a-z0-9-]+)/SKILL\.md\)\s*\|\s*$")
+    README_SKILLS_TABLE_ROW = re.compile(r"^\|\s*(?!Phase\s*\||:---)[^|]+\|\s*((?:`[a-z0-9-]+`(?:,\s*)?)+)\s*\|\s*$")
     STATED_COUNT = re.compile(r"the (\d+) core skills")
 
     def setUp(self):
@@ -697,26 +698,30 @@ class RegistryDescriptionSyncTests(unittest.TestCase):
             with self.subTest(skill=name, mirror=mirror):
                 self.assertEqual(mirrored[name], description)
 
-    def test_frontmatter_description_matches_agents_table_and_readme_index(self):
+    def test_frontmatter_description_matches_agents_table(self):
         frontmatter = self.frontmatter_descriptions()
         agents = self.matched_descriptions("AGENTS.md", self.AGENTS_ROW)
-        readme = self.matched_descriptions("README.md", self.BULLET)
 
         self.assertEqual(sorted(agents), sorted(frontmatter))
-        self.assertEqual(sorted(readme), sorted(frontmatter))
         self.assert_mirror_matches("AGENTS.md", agents, frontmatter)
-        self.assert_mirror_matches("README.md", readme, frontmatter)
 
-    def test_lifecycle_describes_every_skill_by_bullet_or_by_name(self):
+    def test_readme_and_docs_skills_cover_every_skill(self):
         frontmatter = self.frontmatter_descriptions()
-        lifecycle = self.matched_descriptions("LIFECYCLE.md", self.BULLET)
-        prose = self.read_text("LIFECYCLE.md")
 
-        self.assertEqual([name for name in lifecycle if name not in frontmatter], [])
-        self.assert_mirror_matches("LIFECYCLE.md", lifecycle, {name: frontmatter[name] for name in lifecycle})
-        # Skills carried by narrative prose rather than a bullet count either emphasis form.
-        unbulleted = sorted(set(frontmatter) - set(lifecycle))
-        self.assertEqual([name for name in unbulleted if f"`{name}`" not in prose], [])
+        readme_skills = []
+        for line in self.read_lines("README.md"):
+            match = self.README_SKILLS_TABLE_ROW.match(line)
+            if match:
+                readme_skills.extend(re.findall(r"`([a-z0-9-]+)`", match.group(1)))
+        self.assertEqual(sorted(readme_skills), sorted(frontmatter))
+
+        docs_skills = []
+        for line in self.read_lines("docs/skills.md"):
+            match = self.DOCS_SKILL_ROW.match(line)
+            if match:
+                self.assertEqual(match.group(1), match.group(2))
+                docs_skills.append(match.group(1))
+        self.assertEqual(sorted(docs_skills), sorted(frontmatter))
 
     def test_agents_registry_states_the_actual_skill_count(self):
         skill_count = len(self.frontmatter_descriptions())
