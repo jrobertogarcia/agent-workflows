@@ -43,4 +43,4 @@ Evaluate all documented findings to cast a single final verdict:
 
 ---
 
-Apply the principles and checklist in `review-guidelines.md`, found in this skill's folder next to this file (appended below when this skill is compiled as a project rule).
+Apply the principles and checklist in `review-guidelines.md`, found in this skill's folder next to this file.
