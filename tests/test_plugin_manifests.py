@@ -6,6 +6,8 @@ import json
 import unittest
 from pathlib import Path
 
+import setup
+
 ROOT = Path(__file__).resolve().parent.parent
 CLAUDE_PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
@@ -41,6 +43,14 @@ class PluginManifestTests(unittest.TestCase):
         for path in (CLAUDE_PLUGIN, MARKETPLACE, PORTABLE_PLUGIN):
             with self.subTest(manifest=path.name):
                 self.assertNotIn('"version"', path.read_text(encoding="utf-8"))
+
+    def test_readme_lists_every_install_command(self) -> None:
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for host, commands in setup.INSTALL_COMMANDS:
+            row = next((line for line in readme.splitlines() if line.startswith(f"| {host} |")), "")
+            for command in commands:
+                with self.subTest(command=command):
+                    self.assertIn(f"`{command}`", row)
 
     def test_no_root_agents_directory_is_shipped(self) -> None:
         # Claude Code and Copilot load a plugin's root agents/ by default.
