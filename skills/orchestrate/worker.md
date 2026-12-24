@@ -1,9 +1,3 @@
----
-name: orchestrate-step
-description: Execute exactly one self-contained step prompt in the worktree it names and report the result. Use when an orchestrator dispatches a step.
-model: opus
----
-
 # Orchestrate Step
 
 The prompt you were given is the whole task. Run it as written, and do nothing beyond it.

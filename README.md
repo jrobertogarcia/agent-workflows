@@ -44,55 +44,40 @@ Skills for delivering software with coding agents through explicit, human-gated 
 
 ## Installation
 
-```bash
-python3 setup.py install
-```
+Install and update the skills with your coding agent's own commands:
 
-`install` clones this repository into `~/.local/share/agent-workflows`, checks out the newest release tag detached, and executes that tag's own `setup.py link` so installer updates take effect immediately and what you run is pinned rather than moving with a development checkout. Every merge to `main` that passes CI is tagged as the next patch release. To update, run:
-
-```bash
-python3 ~/.local/share/agent-workflows/setup.py install
-```
-
-Pass `--ref <tag>` to install a specific release instead, for example to roll back.
-
-If you installed with `link` from a development checkout, `python3 setup.py unlink` works from any checkout (or from `~/.local/share/agent-workflows`) before switching to `python3 setup.py install`. To link a checkout directly instead (for development), use `python3 setup.py link`.
-
-For each host whose config directory already exists, `install` and `link` install every skill and, for hosts with subagents, every agent under `agents/` (`orchestrate-step` and `review-verifier`):
-
-| Host | Skills | Agents |
+| Host | Install | Update |
 | :--- | :--- | :--- |
-| Claude Code | `~/.claude/skills/` | `~/.claude/agents/<name>.md` |
-| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/<name>/` (generated) |
-| Copilot | `~/.copilot/skills/` | `~/.copilot/agents/<name>.agent.md` (generated) |
-| Codex | `~/.agents/skills/` | `~/.codex/agents/<name>.toml` (generated) |
-| Cursor | `~/.cursor/skills/` | — |
-| Windsurf | `~/.windsurf/skills/` | — |
+| Claude Code | `claude plugin marketplace add jrobertogarcia/agent-workflows`, then `claude plugin install agent-workflows@agent-workflows` | `claude plugin update agent-workflows@agent-workflows` |
+| Codex (untested) | `codex plugin marketplace add jrobertogarcia/agent-workflows`, then `codex plugin add agent-workflows@agent-workflows` | `codex plugin marketplace upgrade agent-workflows` |
+| Copilot (untested) | `copilot plugin marketplace add jrobertogarcia/agent-workflows`, then `copilot plugin install agent-workflows@agent-workflows` | `copilot plugin marketplace update agent-workflows`, then `copilot plugin update agent-workflows` |
+| Antigravity (untested) | `agy plugin install https://github.com/jrobertogarcia/agent-workflows` | `agy plugin uninstall agent-workflows`, then the install command |
+| Cursor, Devin, others | `npx skills add jrobertogarcia/agent-workflows --skill '*' -g -a cursor devin` | `npx skills update -g` |
 
-`orchestrate-step` sets `model: opus`, a Claude Code alias, so every orchestrate step runs on Opus there whatever model the session uses. Antigravity's generated `agent.md` omits `model` and sets `subagent: true`, `mainAgent: false`, and `tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]` (Antigravity defaults to read-only tools when `tools` is omitted). Codex's generated file and Copilot's generated `.agent.md` drop `model`, so those hosts pick the model. `review-verifier` omits `model` (inheriting the session model) and declares read-only `tools`, which `setup.py` maps to `tools: [read_file]` on Antigravity and strips on Copilot.
+*   Antigravity needs App 2.29.0 or CLI 1.5.9 or later.
+*   For another host, replace `cursor devin` with its [`skills`](https://github.com/vercel-labs/skills) agent name. `npx skills update -g` updates every global skill you have, not only these; add `--discover` to pick up new skills.
+*   Claude Code prefixes plugin commands with the plugin name, for example `/agent-workflows:orchestrate`.
+*   `orchestrate` and `review-pr` need a host that can start subagents. On Claude Code, `orchestrate` runs every step on Opus; other hosts pick the model.
+*   Every merge to `main` that passes CI is tagged as the next patch release. Plugins follow `main`.
 
-Skills are symlinked, or copied where symlinks fail. Existing entries this repository did not create are skipped unless you pass `--force`:
+### Moving from `setup.py`
 
-```bash
-python3 setup.py link --force   # `install` takes --force too
-python3 setup.py unlink        # removes only what this repository installed (from any checkout)
-```
-
-For project-local Cursor and Windsurf rules instead of (or alongside) global skills, compile the skills into a project with:
+`setup.py install` now only prints the commands above. Remove its old copies before installing the plugin, or every skill appears twice:
 
 ```bash
-python3 setup.py project --path /path/to/project   # writes .cursor/rules/<skill>.mdc and .windsurf/rules/<skill>.md
-python3 setup.py project --path /path/to/project --clean
+python3 ~/.local/share/agent-workflows/setup.py unlink
 ```
 
-`project` inlines each skill's extra `.md` files into its rule and skips `orchestrate` and `review-pr`, which need subagents. It refuses to overwrite rule files it did not write unless you pass `--force`.
-
-`orchestrate` is verified on Claude Code; other hosts are untested.
+From a development checkout, run `python3 setup.py unlink` instead. Either one removes what this repository installed from any checkout, including the agents and Windsurf skills of older versions, and keeps your own files. Finish or pause active `orchestrate` runs first.
 
 ## Development
 
 ```bash
+python3 setup.py link      # symlink this checkout's skills into each detected host; --force replaces your own entries
+python3 setup.py unlink
 python3 -m unittest discover -s tests
 ```
+
+`link` covers Claude Code, Antigravity, Copilot, Codex, and Cursor, and copies the skills where symlinks fail.
 
 *   Behavioral eval harness (`pass^k` across fixture tasks): [evals/README.md](evals/README.md).

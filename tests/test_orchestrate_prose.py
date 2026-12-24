@@ -107,11 +107,16 @@ class OrchestrateCliParityTests(unittest.TestCase):
 
 
 class OrchestrateContractInvariantsTests(unittest.TestCase):
-    def test_no_orchestrate_step_light_references(self) -> None:
-        for path in ORCHESTRATE_DIR.rglob("*"):
-            if path.is_file() and path.suffix in {".md", ".json"}:
+    def test_no_skill_needs_a_separately_installed_agent(self) -> None:
+        for path in (ROOT / "skills").rglob("*"):
+            if path.is_file() and path.suffix in {".md", ".json", ".py"}:
                 text = path.read_text(encoding="utf-8")
-                self.assertNotIn("orchestrate-step-light", text, f"Found forbidden worker in {path}")
+                for forbidden in ("orchestrate-step", "setup.py"):
+                    self.assertNotIn(forbidden, text, f"Found {forbidden!r} in {path}")
+
+    def test_dispatch_sets_the_worker_model_on_claude_code(self) -> None:
+        dispatch_text = (REFS_DIR / "dispatch.md").read_text(encoding="utf-8")
+        self.assertIn('on Claude Code, pass `model: "opus"` on every dispatch', dispatch_text)
 
     def test_no_three_open_layer_limit_reintroduced(self) -> None:
         forbidden = re.compile(r"\b(?:3|three)\s+open\s+layers\b", re.IGNORECASE)

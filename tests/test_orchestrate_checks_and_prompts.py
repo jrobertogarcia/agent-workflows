@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -648,6 +649,9 @@ class TestStepPromptAssembler(unittest.TestCase):
                     self.assertEqual(out["tokens"], list(expected_tokens))
                     self.assertEqual(out["committing"], step_id in checks_mod.COMMITTING_STEPS)
                     self.assertIn("Repo guidelines: AGENTS.md.", out["prompt"])
+                    worker = REPO_ROOT / "skills" / "orchestrate" / "worker.md"
+                    self.assertTrue(worker.is_file())
+                    self.assertIn(f"First read {worker} and follow it", out["prompt"].splitlines()[1])
                     for tok in expected_tokens:
                         self.assertIn(tok, out["prompt"])
                     self.assertIn("Result: STOPPED", out["prompt"])
@@ -795,9 +799,27 @@ class TestStepPromptAssembler(unittest.TestCase):
                 self.assertEqual("skip your clean-tree restore" in prompt, expected)
                 self.assertEqual("`check <KEY> by hand`" in prompt, step_id == "inventory")
 
-        agent = (REPO_ROOT / "agents" / "orchestrate-step" / "agent.md").read_text(encoding="utf-8")
-        clean_tree_rule = next(line for line in agent.splitlines() if line.startswith("8. "))
+        worker = (REPO_ROOT / "skills" / "orchestrate" / "worker.md").read_text(encoding="utf-8")
+        clean_tree_rule = next(line for line in worker.splitlines() if line.startswith("8. "))
         self.assertIn("change nothing in the worktree, skip this rule", clean_tree_rule)
+
+    def test_prompt_names_the_worker_rules_of_a_copied_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp).resolve() / "elsewhere" / "orchestrate"
+            shutil.copytree(REPO_ROOT / "skills" / "orchestrate", skill)
+            code = (
+                "import prompts; print(prompts.assemble_prompt("
+                "'plan', worktree='/tmp/wt', report_path='/tmp/r.md', repo_root='/nowhere')['prompt'])"
+            )
+            prompt = subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=skill / "scripts",
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertTrue((skill / "worker.md").is_file())
+            self.assertIn(f"First read {skill / 'worker.md'} and follow it", prompt)
 
     def test_guidelines_skill_reference_and_retired_steps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

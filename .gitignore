@@ -16,20 +16,13 @@ pyvenv.cfg
 .python-version
 
 # ==========================================
-# 3. Local Rule Compilation Artifacts
-# ==========================================
-# Ignore locally compiled rules if setup.py is tested on this repository root
-.cursor/rules/
-.windsurf/rules/
-
-# ==========================================
-# 4. OS/System Metadata
+# 3. OS/System Metadata
 # ==========================================
 .DS_Store
 Thumbs.db
 
 # ==========================================
-# 5. IDE / Editor Configurations
+# 4. IDE / Editor Configurations
 # ==========================================
 .vscode/
 .idea/

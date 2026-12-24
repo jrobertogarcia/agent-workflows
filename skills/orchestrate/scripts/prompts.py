@@ -7,6 +7,8 @@ from typing import Any
 
 from checks import COMMITTING_STEPS, STEP_TOKENS, validate_step_id
 
+WORKER_RULES = Path(__file__).resolve().parent.parent / "worker.md"
+
 OVERRIDE_SENTENCE = (
     "The human's answers in requirements.md override resolve.md; "
     "an unanswered Needs you item takes its recommended option."
@@ -347,7 +349,7 @@ def assemble_prompt(
     inputs: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble a self-contained orchestrate-step prompt and dispatch metadata."""
+    """Assemble a self-contained step prompt and dispatch metadata."""
     validate_step_id(step_id)
 
     in_map = dict(inputs or {})
@@ -359,6 +361,9 @@ def assemble_prompt(
         lines.append(f"Work only in {worktree}, on branch {branch}.")
     else:
         lines.append(f"Work only in {worktree}.")
+    lines.append(
+        f"First read {WORKER_RULES} and follow it for the whole step; this prompt wins where they differ."
+    )
 
     lines.append(f"Step {step_id}: follow {_skill_line(step_id, repo_root, in_map)}.")
 
@@ -377,7 +382,6 @@ def assemble_prompt(
 
     lines.append("Instructions:")
     lines.extend(instructions)
-    lines.append("Follow your orchestrate-step agent rules.")
 
     token_spec = " | ".join(tokens)
     lines.append(

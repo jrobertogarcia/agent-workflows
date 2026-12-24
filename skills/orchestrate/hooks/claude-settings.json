@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/.claude/skills/orchestrate/scripts/ctl.py status"
+            "command": "python3 -c 'import glob, os, sys; base = os.path.expanduser(\"~/.claude/\"); ctl = \"skills/orchestrate/scripts/ctl.py\"; found = glob.glob(base + \"plugins/cache/agent-workflows/agent-workflows/*/\" + ctl) + glob.glob(base + ctl); found and os.execv(sys.executable, [sys.executable, max(found, key=os.path.getmtime), \"status\"])'"
           }
         ]
       }

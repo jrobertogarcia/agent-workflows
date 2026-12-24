@@ -1,30 +1,12 @@
-import contextlib
-import io
 import re
-import tempfile
 import unittest
 from pathlib import Path
 
-import setup
+from tests.skill_frontmatter import parse_skill
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = REPO_ROOT / "skills"
-
-UPDATED_SKILLS = (
-    "research-web",
-    "plan-implementation",
-    "resolve-open-items",
-    "create-pr",
-    "prepare-handover",
-    "close-out",
-    "review-story",
-    "root-cause",
-    "refactor-code",
-    "create-branch",
-    "phase-breakdown",
-    "write-prose",
-)
 
 EXTERNAL_CONTENT_SKILLS = (
     "review-story",
@@ -193,7 +175,7 @@ class HardenedThinSkillsTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
-        metadata, _ = setup.FileSystemManager().load_frontmatter(SKILLS_DIR / "research-web" / "SKILL.md")
+        metadata, _ = parse_skill(read_skill("research-web"))
         description = metadata["description"]
         self.assertIn("how do people handle this?", description)
         self.assertIn("not for quick factual lookups", description)
@@ -268,7 +250,7 @@ class HardenedThinSkillsTests(unittest.TestCase):
 
 class WriteProseContractTests(unittest.TestCase):
     def test_write_prose_boundaries_modes_and_examples(self):
-        meta, body = setup.FileSystemManager().load_frontmatter(SKILLS_DIR / "write-prose" / "SKILL.md")
+        meta, body = parse_skill(read_skill("write-prose"))
         description = meta.get("description", "")
         lowered_desc = description.lower()
         for phrase in (
@@ -386,54 +368,6 @@ class WriteProseContractTests(unittest.TestCase):
         ):
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, lowered)
-
-
-class CompilationAndFrontmatterCompatibilityTests(unittest.TestCase):
-    def test_updated_skills_compile_cleanly_for_cursor_and_windsurf(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp) / "project"
-            project.mkdir()
-            fs = setup.FileSystemManager()
-            with contextlib.redirect_stdout(io.StringIO()):
-                setup.compile_project(SKILLS_DIR, project, fs)
-
-            for skill_name in UPDATED_SKILLS:
-                metadata, body = fs.load_frontmatter(SKILLS_DIR / skill_name / "SKILL.md")
-                first_heading = next(line for line in body.splitlines() if line.startswith("# "))
-                for rule_path in (
-                    project / ".cursor" / "rules" / f"{skill_name}.mdc",
-                    project / ".windsurf" / "rules" / f"{skill_name}.md",
-                ):
-                    with self.subTest(skill=skill_name, rule=rule_path.name):
-                        self.assertTrue(rule_path.is_file())
-                        content = rule_path.read_text(encoding="utf-8")
-                        self.assertIn(f'description: "{metadata["description"]}"', content)
-                        self.assertIn(first_heading, content)
-
-    def test_wired_skills_compile_without_inlining_write_prose(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp) / "project"
-            project.mkdir()
-            fs = setup.FileSystemManager()
-            with contextlib.redirect_stdout(io.StringIO()):
-                setup.compile_project(SKILLS_DIR, project, fs)
-
-            metadata, body = fs.load_frontmatter(SKILLS_DIR / "create-pr" / "SKILL.md")
-            first_heading = next(line for line in body.splitlines() if line.startswith("# "))
-            for rule_path in (
-                project / ".cursor" / "rules" / "create-pr.mdc",
-                project / ".windsurf" / "rules" / "create-pr.md",
-            ):
-                with self.subTest(skill="create-pr", rule=rule_path.name):
-                    self.assertTrue(rule_path.is_file())
-                    content = rule_path.read_text(encoding="utf-8")
-                    self.assertIn(f'description: "{metadata["description"]}"', content)
-                    self.assertIn(first_heading, content)
-                    self.assertNotIn("# Write Prose", content)
-                    self.assertNotIn("## Examples", content)
-
-            self.assertFalse((project / ".cursor" / "rules" / "review-pr.mdc").exists())
-            self.assertFalse((project / ".windsurf" / "rules" / "review-pr.md").exists())
 
 
 if __name__ == "__main__":

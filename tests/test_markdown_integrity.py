@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -290,7 +292,9 @@ class HookTemplateIntegrityTests(unittest.TestCase):
         self.assertIn("hooks", data)
         return data["hooks"]
 
-    def _run_hook(self, command: str, payload: dict) -> subprocess.CompletedProcess[str]:
+    def _run_hook(
+        self, command: str, payload: dict, home: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             command,
             shell=True,
@@ -298,6 +302,7 @@ class HookTemplateIntegrityTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env={**os.environ, "HOME": str(home)} if home else None,
         )
 
     def test_pretooluse_bash_hook_blocks_gh_pr_create_and_allows_safe_commands(self) -> None:
@@ -336,13 +341,32 @@ class HookTemplateIntegrityTests(unittest.TestCase):
                 res = self._run_hook(cmd, {"tool_input": {"file_path": allowed_path}})
                 self.assertEqual(res.returncode, 0)
 
-    def test_postcompact_hook_references_existing_ctl_status(self) -> None:
-        hooks = self._load_hooks()
-        post_compact = hooks["PostCompact"]
-        self.assertGreaterEqual(len(post_compact), 1)
-        cmd = post_compact[0]["hooks"][0]["command"]
-        self.assertIn("ctl.py status", cmd)
-        self.assertTrue((ORCHESTRATE_DIR / "scripts" / "ctl.py").is_file())
+    def test_postcompact_hook_runs_newest_plugin_or_linked_ctl_status(self) -> None:
+        cmd = self._load_hooks()["PostCompact"][0]["hooks"][0]["command"]
+        ctl = Path("skills") / "orchestrate" / "scripts" / "ctl.py"
+        self.assertTrue((ROOT / ctl).is_file())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            cache = home / ".claude" / "plugins" / "cache" / "agent-workflows" / "agent-workflows"
+
+            def add_copy(root: Path, name: str, mtime: int) -> None:
+                path = root / ctl
+                path.parent.mkdir(parents=True)
+                path.write_text(f"import sys\nprint({name!r}, *sys.argv[1:])\n", encoding="utf-8")
+                os.utime(path, (mtime, mtime))
+
+            def run() -> str:
+                res = self._run_hook(cmd, {}, home=home)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return res.stdout.strip()
+
+            self.assertEqual(run(), "")
+            add_copy(home / ".claude", "linked", 1000)
+            self.assertEqual(run(), "linked status")
+            add_copy(cache / "aaa", "new-plugin", 3000)
+            add_copy(cache / "fff", "old-plugin", 2000)
+            self.assertEqual(run(), "new-plugin status")
 
 
 class WorkflowGateIntegrityTests(unittest.TestCase):

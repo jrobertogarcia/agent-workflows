@@ -120,6 +120,8 @@ class ReviewSkillsContractTests(unittest.TestCase):
             "modified_guidance_files[]",
             "Diff-and-tests-first",
             "review-verifier",
+            "`verifier.md` from `SKILL.md`'s real path",
+            "no model set",
             "Small",
             "Medium",
             "Large",

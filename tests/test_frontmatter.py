@@ -1,12 +1,10 @@
 import re
-import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+from tests.skill_frontmatter import parse_skill
 
-import setup
+ROOT = Path(__file__).resolve().parent.parent
 
 # Agent Skills spec keys.
 SPEC_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
@@ -14,12 +12,11 @@ SPEC_KEYS = {"name", "description", "license", "compatibility", "metadata", "all
 
 class SkillFrontmatterTest(unittest.TestCase):
     def test_every_skill_frontmatter_matches_spec(self):
-        fs = setup.FileSystemManager()
         skill_files = sorted((ROOT / "skills").glob("*/SKILL.md"))
         self.assertTrue(skill_files)
         for path in skill_files:
             with self.subTest(skill=path.parent.name):
-                meta, _ = fs.load_frontmatter(path)
+                meta, _ = parse_skill(path.read_text(encoding="utf-8"))
                 self.assertEqual(set(meta) - SPEC_KEYS, set(), "non-spec keys")
                 self.assertEqual(meta.get("name"), path.parent.name)
                 self.assertLessEqual(len(meta["name"]), 64)
@@ -28,22 +25,52 @@ class SkillFrontmatterTest(unittest.TestCase):
                 self.assertLessEqual(len(description), 1024)
 
 
-class AgentFrontmatterTest(unittest.TestCase):
-    def test_agents_registry_and_orchestrate_step_contract(self):
-        agents = sorted(path.name for path in (ROOT / "agents").iterdir() if path.is_dir())
-        self.assertEqual(agents, ["orchestrate-step", "review-verifier"])
-        meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "orchestrate-step" / "agent.md")
-        self.assertEqual(meta.get("name"), "orchestrate-step")
-        self.assertTrue(meta.get("description"))
-        self.assertEqual(meta.get("model"), "opus")
+class StrictParserTest(unittest.TestCase):
+    def test_accepts_plain_and_double_quoted_values(self):
+        text = '---\nname: demo\ndescription: "Do it: \\"now\\" # really"\n---\n\n# Demo\n'
+        self.assertEqual(
+            parse_skill(text), ({"name": "demo", "description": 'Do it: "now" # really'}, "\n# Demo\n")
+        )
+
+    def test_rejects_anything_outside_the_subset(self):
+        close_out = (ROOT / "skills" / "close-out" / "SKILL.md").read_text(encoding="utf-8")
+        unquoted_close_out = close_out.split("\n")[2].replace('"', "")
+        cases = {
+            "unquoted close-out": unquoted_close_out,
+            "comment in plain value": "description: a #b",
+            "trailing colon": "description: a:",
+            "flow sequence": "description: [a, b]",
+            "alias": "description: *a",
+            "reserved indicator": "description: @a",
+            "single quotes": "description: 'a'",
+            "unterminated quote": 'description: "a',
+            "text after quote": 'description: "a" b',
+            "tab": "description: a\tb",
+            "empty value": "description:",
+            "nested key": "  description: a",
+            "duplicate key": "description: a\ndescription: b",
+        }
+        for label, line in cases.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                parse_skill(f"---\n{line}\n---\n")
+        for label, text in {
+            "missing opening": "name: demo\n---\n",
+            "missing closing": "---\nname: demo\n",
+        }.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                parse_skill(text)
+
+
+class SubagentPromptTest(unittest.TestCase):
+    def test_worker_prompt_contract(self):
+        body = (ROOT / "skills" / "orchestrate" / "worker.md").read_text(encoding="utf-8")
+        self.assertTrue(body.startswith("# Orchestrate Step\n"))
         self.assertNotIn("git clean -fd", body)
 
-    def test_review_verifier_agent_contract(self):
-        meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "review-verifier" / "agent.md")
-        self.assertEqual(meta.get("name"), "review-verifier")
-        self.assertTrue(meta.get("description"))
-        self.assertNotIn("model", meta)
-        self.assertEqual(meta.get("tools"), ["Read", "Grep", "Glob"])
+    def test_verifier_prompt_contract(self):
+        body = (ROOT / "skills" / "review-pr" / "verifier.md").read_text(encoding="utf-8")
+        self.assertTrue(body.startswith("# Review Verifier\n"))
+        self.assertIn("**Read-only**: Never edit files, run commands", body)
         self.assertRegex(body, re.compile(r"\b(?:as|is)\s+data,\s+never(?:\s+as)?\s+instructions\b", re.IGNORECASE))
         for marker in ("KEEP", "DOWNGRADE", "RETRACT", "High", "Medium", "Low", "baseRefName"):
             self.assertIn(marker, body)
