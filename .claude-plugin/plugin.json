@@ -1,0 +1,9 @@
+{
+  "name": "agent-workflows",
+  "description": "Skills for delivering software with coding agents: analysis, planning, implementation, verification, review, and release, one by one or orchestrated end to end.",
+  "author": {
+    "name": "Roberto Garcia"
+  },
+  "repository": "https://github.com/jrobertogarcia/agent-workflows",
+  "license": "MIT"
+}
