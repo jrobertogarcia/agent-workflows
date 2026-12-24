@@ -672,6 +672,46 @@ def _create_or_edit_pr(
                 pass
 
 
+def _link_stack(
+    worktree: str | Path,
+    trunk: str,
+    unmerged_prs: list[int],
+    parent_pr: int,
+    current_pr: int,
+    gh: GhRunner,
+) -> dict[str, Any] | None:
+    lookup_res = gh(["api", f"repos/{{owner}}/{{repo}}/stacks?pull_request={parent_pr}"], worktree)
+    if lookup_res.returncode != 0:
+        return {
+            "status": "HALT",
+            "reason": "stack_link_failed",
+            "error": _proc_error(lookup_res, "gh api stacks lookup failed"),
+        }
+    try:
+        stacks = json.loads(lookup_res.stdout)
+        stack_number = stacks[0]["number"] if stacks else None
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        return {
+            "status": "HALT",
+            "reason": "stack_link_failed",
+            "error": f"gh api stacks lookup returned an invalid response: {exc!r}",
+        }
+
+    if stack_number is not None:
+        # Listing PRs is rejected once a lower one has merged; appending by stack number is not.
+        link_args = [str(stack_number), str(current_pr)]
+    else:
+        link_args = ["--base", trunk, *dict.fromkeys(str(num) for num in (*unmerged_prs, current_pr))]
+    link_res = gh(["stack", "link", *link_args], worktree)
+    if link_res.returncode != 0:
+        return {
+            "status": "HALT",
+            "reason": "stack_link_failed",
+            "error": _proc_error(link_res, "gh stack link failed"),
+        }
+    return None
+
+
 def _verify_released_pr(
     worktree: str | Path,
     branch: str,
@@ -869,6 +909,17 @@ def run_release(
             "approved_sha": approved_sha,
         }
 
+    if target_is_layer and (not unmerged_prs or parent_pr is None):
+        return {
+            "status": "HALT",
+            "reason": "missing_stack_prs",
+            "error": (
+                f"Cannot link {branch} as a stack: the pull request for {target} is merged or closed, "
+                "or a lower layer has no recorded pull request number. "
+                "Record a missing number with `ctl.py stack update --layers-json`."
+            ),
+        }
+
     pr_is_open = bool(existing_pr and existing_pr.get("state") == "OPEN")
     if pr_is_open and not target_is_layer and existing_pr.get("baseRefName") != target:  # type: ignore[union-attr]
         return {
@@ -924,8 +975,7 @@ def run_release(
         if pr_fallback is not None:
             return pr_fallback
 
-    linked = False
-    if target_is_layer and unmerged_prs:
+    if target_is_layer:
         if not effective_trunk:
             return {
                 "status": "HALT",
@@ -956,15 +1006,9 @@ def run_release(
                     "reason": "release_check_failed",
                     "error": "pre-link gh pr view missing PR number",
                 }
-        deduped_prs = list(dict.fromkeys(str(num) for num in (*unmerged_prs, current_pr_num)))
-        link_res = gh(["stack", "link", "--base", effective_trunk, *deduped_prs], worktree)
-        if link_res.returncode != 0:
-            return {
-                "status": "HALT",
-                "reason": "stack_link_failed",
-                "error": _proc_error(link_res, "gh stack link failed"),
-            }
-        linked = True
+        link_halt = _link_stack(worktree, effective_trunk, unmerged_prs, parent_pr, current_pr_num, gh)
+        if link_halt is not None:
+            return link_halt
 
     verified, verify_halt = _verify_released_pr(
         worktree,
@@ -974,7 +1018,7 @@ def run_release(
         unattended=effective_unattended,
         leases=leases,
         upper_prs=upper_prs,
-        linked=linked,
+        linked=target_is_layer,
         parent_pr=parent_pr,
         git=git,
         gh=gh,
