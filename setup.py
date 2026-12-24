@@ -179,7 +179,7 @@ class FileSystemManager:
         except OSError as err:
             raise WorkflowSetupError(f"Failed to clean target {target}: {err}")
 
-    def link_or_copy_directory(
+    def link_or_copy(
         self,
         source: Path,
         target: Path,
@@ -273,7 +273,7 @@ def install_skill(
     """Installs a skill globally."""
     if not (skill_folder / "SKILL.md").exists():
         return False
-    return fs_manager.link_or_copy_directory(
+    return fs_manager.link_or_copy(
         skill_folder, target, repo_dir, force=force, install_dir=install_dir
     )
 
@@ -360,13 +360,6 @@ def install_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystemMa
     return skipped
 
 
-def _warn_skipped_entries(skipped: int) -> None:
-    if skipped:
-        Console.warning(
-            f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force."
-        )
-
-
 def uninstall_global(skills_dir: Path, config: AppConfig, fs_manager: FileSystemManager) -> None:
     """Cleans up all globally linked/copied skills, and what older versions installed."""
     Console.info("Cleaning global agent configurations...")
@@ -410,7 +403,11 @@ def main() -> None:
 
     try:
         if args.command == "link":
-            _warn_skipped_entries(install_global(skills_dir, config, fs_manager, force=args.force))
+            skipped = install_global(skills_dir, config, fs_manager, force=args.force)
+            if skipped:
+                Console.warning(
+                    f"{skipped} entries were skipped as unmanaged. Run `unlink` from your old checkout, or pass --force."
+                )
             if repo_dir == config.install_dir.resolve():
                 # The previous `setup.py install` updates by running the new release's `link` from here.
                 print_install_notice(repo_dir / "setup.py")

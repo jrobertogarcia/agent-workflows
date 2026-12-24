@@ -214,7 +214,7 @@ class LinkOrCopyTests(SetupTestCase):
         source = self.add_skill("new-target")
         target = self.root / "target"
 
-        installed = self.run_quiet(self.fs.link_or_copy_directory, source, target, self.repo_dir)
+        installed = self.run_quiet(self.fs.link_or_copy, source, target, self.repo_dir)
 
         self.assertTrue(installed)
         self.assertTrue(target.is_symlink())
@@ -227,7 +227,7 @@ class LinkOrCopyTests(SetupTestCase):
         target = self.root / "target"
         os.symlink(old_source, target, target_is_directory=True)
 
-        installed = self.run_quiet(self.fs.link_or_copy_directory, new_source, target, self.repo_dir)
+        installed = self.run_quiet(self.fs.link_or_copy, new_source, target, self.repo_dir)
 
         self.assertTrue(installed)
         self.assertTrue(target.is_symlink())
@@ -240,7 +240,7 @@ class LinkOrCopyTests(SetupTestCase):
         (target / "README.md").write_text("user-owned", encoding="utf-8")
 
         installed, output = self.capture_stdout(
-            self.fs.link_or_copy_directory,
+            self.fs.link_or_copy,
             source,
             target,
             self.repo_dir,
@@ -258,7 +258,7 @@ class LinkOrCopyTests(SetupTestCase):
         target.mkdir()
         (target / "README.md").write_text("user-owned", encoding="utf-8")
 
-        installed = self.run_quiet(self.fs.link_or_copy_directory, source, target, self.repo_dir, force=True)
+        installed = self.run_quiet(self.fs.link_or_copy, source, target, self.repo_dir, force=True)
 
         self.assertTrue(installed)
         self.assertTrue(target.is_symlink())
@@ -269,13 +269,12 @@ class LinkOrCopyTests(SetupTestCase):
         target = self.root / "copied-target"
 
         with mock.patch("setup.os.symlink", side_effect=OSError("no symlink")):
-            installed = self.run_quiet(self.fs.link_or_copy_directory, source, target, self.repo_dir)
+            installed = self.run_quiet(self.fs.link_or_copy, source, target, self.repo_dir)
 
         self.assertTrue(installed)
         self.assertTrue(target.is_dir())
         self.assertTrue((target / setup.FileSystemManager.MARKER_FILE).exists())
         self.assertTrue((target / "SKILL.md").exists())
-
 
 
 class GlobalInstallTests(SetupTestCase):
@@ -415,7 +414,6 @@ class GlobalInstallTests(SetupTestCase):
 
         self.assertTrue((unmanaged / "README.md").exists())
         self.assertEqual(list(codex_skills.iterdir()), [unmanaged])
-
 
 
 class OldInstallCleanupTests(SetupTestCase):
@@ -658,7 +656,6 @@ class OrphanCleanupTests(SetupTestCase):
 
         self.assertTrue((target_dir / "active").exists())
         self.assertFalse((target_dir / "orphan").exists())
-
 
 
 class RegistryDescriptionSyncTests(unittest.TestCase):
