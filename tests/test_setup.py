@@ -416,10 +416,13 @@ class GlobalInstallTests(SetupTestCase):
         self.assertEqual(list(codex_skills.iterdir()), [unmanaged])
 
 
+OWN_MANIFEST = '{"name": "agent-workflows"}'
+
+
 class OldInstallCleanupTests(SetupTestCase):
     """`link` and `unlink` both remove what older versions installed and keep the user's own files."""
 
-    def make_checkout(self, name, agents_dir, manifest):
+    def make_checkout(self, name, agents_dir, manifest=None):
         checkout = self.root / name
         (checkout / "skills" / "demo").mkdir(parents=True)
         (checkout / "skills" / "demo" / "SKILL.md").write_text("---\nname: demo\n---\n", encoding="utf-8")
@@ -427,9 +430,9 @@ class OldInstallCleanupTests(SetupTestCase):
         if agents_dir:
             (checkout / "agents" / "orchestrate-step").mkdir(parents=True)
             (checkout / "agents" / "orchestrate-step" / "agent.md").write_text("# Agent\n", encoding="utf-8")
-        if manifest:
+        if manifest is not None:
             (checkout / ".claude-plugin").mkdir()
-            (checkout / ".claude-plugin" / "plugin.json").write_text("{}", encoding="utf-8")
+            (checkout / ".claude-plugin" / "plugin.json").write_text(manifest, encoding="utf-8")
         return checkout
 
     def add_old_install(self, home):
@@ -442,8 +445,8 @@ class OldInstallCleanupTests(SetupTestCase):
         for path in (claude, gemini, copilot, codex, windsurf):
             path.mkdir(parents=True)
 
-        old = self.make_checkout("old-checkout", agents_dir=True, manifest=False)
-        updated = self.make_checkout("updated-checkout", agents_dir=False, manifest=True)
+        old = self.make_checkout("old-checkout", agents_dir=True)
+        updated = self.make_checkout("updated-checkout", agents_dir=False, manifest=OWN_MANIFEST)
         links = {
             claude / "from-this-checkout.md": self.repo_dir / "agents" / "orchestrate-step" / "agent.md",
             claude / "from-old-checkout.md": old / "agents" / "orchestrate-step" / "agent.md",
@@ -512,24 +515,27 @@ class OldInstallCleanupTests(SetupTestCase):
         for target in config.targets:
             self.assertEqual({item.name for item in target.path.iterdir()}, {"skill-00", "skill-01"})
 
-    def test_unlink_recognizes_skills_of_another_checkout_with_and_without_agents(self):
+    def test_link_and_unlink_remove_only_skill_links_into_agent_workflows_checkouts(self):
         self.requires_symlink_support()
         for name, agents_dir, manifest, removed in (
-            ("with-agents", True, False, True),
-            ("with-manifest", False, True, True),
-            ("unrelated", False, False, False),
+            ("with-agents", True, None, True),
+            ("with-manifest", False, OWN_MANIFEST, True),
+            ("no-manifest", False, None, False),
+            ("other-plugin", False, '{"name": "other-plugin"}', False),
+            ("invalid-manifest", False, "{", False),
+            ("non-object-manifest", False, "[]", False),
         ):
-            with self.subTest(checkout=name):
-                checkout = self.make_checkout(name, agents_dir=agents_dir, manifest=manifest)
-                config = setup.AppConfig(home_dir=self.root / f"home-{name}")
-                (config.home / ".claude").mkdir(parents=True)
-                self.run_quiet(setup.install_global, checkout / "skills", config, self.fs)
-                link = config.home / ".claude" / "skills" / "demo"
-                self.assertTrue(link.is_symlink())
+            checkout = self.make_checkout(name, agents_dir=agents_dir, manifest=manifest)
+            for command in (setup.install_global, setup.uninstall_global):
+                with self.subTest(checkout=name, command=command.__name__):
+                    config = setup.AppConfig(home_dir=self.root / f"home-{name}-{command.__name__}")
+                    link = config.home / ".claude" / "skills" / "demo"
+                    link.parent.mkdir(parents=True)
+                    os.symlink(checkout / "skills" / "demo", link)
 
-                self.run_quiet(setup.uninstall_global, self.skills_dir, config, self.fs)
+                    self.run_quiet(command, self.skills_dir, config, self.fs)
 
-                self.assertEqual(link.is_symlink(), not removed)
+                    self.assertEqual(link.is_symlink(), not removed)
 
 
 class MainCliTests(SetupTestCase):

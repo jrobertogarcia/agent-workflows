@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import sys
 import shlex
@@ -116,11 +117,18 @@ class FileSystemManager:
 
     def _is_other_checkout_target(self, target: Path) -> bool:
         """Returns True when target is a skill or agent of another agent-workflows checkout."""
+        def has_own_manifest(root: Path) -> bool:
+            try:
+                manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            return isinstance(manifest, dict) and manifest.get("name") == "agent-workflows"
+
         def is_checkout(root: Path) -> bool:
             return (
                 (root / "setup.py").is_file()
                 and (root / "skills").is_dir()
-                and ((root / "agents").is_dir() or (root / ".claude-plugin" / "plugin.json").is_file())
+                and ((root / "agents").is_dir() or has_own_manifest(root))
             )
 
         if target.is_dir() and target.parent.name == "skills" and (target / "SKILL.md").is_file():
