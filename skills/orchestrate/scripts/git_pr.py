@@ -975,7 +975,6 @@ def run_release(
         if pr_fallback is not None:
             return pr_fallback
 
-    linked = False
     if target_is_layer:
         if not effective_trunk:
             return {
@@ -1010,7 +1009,6 @@ def run_release(
         link_halt = _link_stack(worktree, effective_trunk, unmerged_prs, parent_pr, current_pr_num, gh)
         if link_halt is not None:
             return link_halt
-        linked = True
 
     verified, verify_halt = _verify_released_pr(
         worktree,
@@ -1020,7 +1018,7 @@ def run_release(
         unattended=effective_unattended,
         leases=leases,
         upper_prs=upper_prs,
-        linked=linked,
+        linked=target_is_layer,
         parent_pr=parent_pr,
         git=git,
         gh=gh,
