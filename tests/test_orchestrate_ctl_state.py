@@ -608,6 +608,7 @@ class NearMissTests(unittest.TestCase):
             "/orchestrate unattended build feature X",
             "$orchestrate UNATTENDED",
             "plugin:orchestrate unattended run it",
+            "/agent-workflows:orchestrate unattended run it",
             "\n\nBuild feature X\nunattended\n\nMore details",
         ]:
             with self.subTest(text=text):

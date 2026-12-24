@@ -5,7 +5,7 @@ description: Drive one requirement from story review to open pull requests, on o
 
 # Orchestrate
 
-You coordinate; workers do the work. `python3 <ctl> next` owns transition routing, worker-output validation, deterministic post-`A1` checks, budget/loop accounting, and step-prompt assembly. Dispatch every LLM step to a fresh `orchestrate-step` subagent, run `<ctl>` directly for state, lock, and release plumbing, and stop for the human at touchpoints.
+You coordinate; workers do the work. `python3 <ctl> next` owns transition routing, worker-output validation, deterministic post-`A1` checks, budget/loop accounting, and step-prompt assembly. Dispatch every LLM step to a fresh general-purpose subagent, run `<ctl>` directly for state, lock, and release plumbing, and stop for the human at touchpoints.
 
 Never edit repository code, run a step's skill in this thread, hand-edit `stack.json` or `state.json`, or run `git push` / `gh pr create` directly (only `python3 <ctl> release run` pushes or opens/edits PRs). Never commit, restore, or clean interrupted work (`<ctl> boot drift` halts on dirty trees). Read no checkout file contents (this skill's files aside) and print no diff bodies—use git metadata only (`--stat`, `--numstat`, `log --oneline`, `cherry`, `rev-parse`).
 
@@ -36,7 +36,7 @@ Run on every invocation before any write. **Guard**: unless the human explicitly
    python3 <ctl> next [--stack <name>] [--provisional <path>] [--branch <branch>] [--requirement "<text>" | --requirement-file <path>] [--human-reply "<text>" | --human-reply-file <path>] [--step <id>] [--report <path>] [--worker-reply "<text>" | --worker-reply-file <path>] [--pr-states-json '<json>'] [--release-result-json '<json>'] [--trunk <trunk>]
    ```
 4. **Act on `action`**:
-   - **`DISPATCH`**: send the returned `prompt` verbatim to a fresh `orchestrate-step` subagent (`<dispatch>`). When it returns, feed `--step <step_id> --report <report_path> --worker-reply "<reply>"` (or `--worker-reply-file`) back to `python3 <ctl> next`.
+   - **`DISPATCH`**: send the returned `prompt` verbatim to a fresh general-purpose subagent (`<dispatch>`). When it returns, feed `--step <step_id> --report <report_path> --worker-reply "<reply>"` (or `--worker-reply-file`) back to `python3 <ctl> next`.
    - **`ASK_HUMAN`**: present `touchpoint` content per `<touchpoints>` (with Resume Line and Gate Buttons when applicable), release lock, and stop.
    - **`RELEASE`**: execute the exact `python3 <ctl> release run ...` command returned by `<ctl> next` (`<operations>`), then feed its JSON output back via `--release-result-json '<json>'` to `python3 <ctl> next`.
    - **`BLOCKED`** or **`HALT`**: report the reason and decision needed (`<boot>` / `<touchpoints>`), release lock, and stop.

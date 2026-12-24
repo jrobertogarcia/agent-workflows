@@ -28,22 +28,16 @@ class SkillFrontmatterTest(unittest.TestCase):
                 self.assertLessEqual(len(description), 1024)
 
 
-class AgentFrontmatterTest(unittest.TestCase):
-    def test_agents_registry_and_orchestrate_step_contract(self):
-        agents = sorted(path.name for path in (ROOT / "agents").iterdir() if path.is_dir())
-        self.assertEqual(agents, ["orchestrate-step", "review-verifier"])
-        meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "orchestrate-step" / "agent.md")
-        self.assertEqual(meta.get("name"), "orchestrate-step")
-        self.assertTrue(meta.get("description"))
-        self.assertEqual(meta.get("model"), "opus")
+class SubagentPromptTest(unittest.TestCase):
+    def test_worker_prompt_contract(self):
+        body = (ROOT / "skills" / "orchestrate" / "worker.md").read_text(encoding="utf-8")
+        self.assertTrue(body.startswith("# Orchestrate Step\n"))
         self.assertNotIn("git clean -fd", body)
 
-    def test_review_verifier_agent_contract(self):
-        meta, body = setup.FileSystemManager().load_frontmatter(ROOT / "agents" / "review-verifier" / "agent.md")
-        self.assertEqual(meta.get("name"), "review-verifier")
-        self.assertTrue(meta.get("description"))
-        self.assertNotIn("model", meta)
-        self.assertEqual(meta.get("tools"), ["Read", "Grep", "Glob"])
+    def test_verifier_prompt_contract(self):
+        body = (ROOT / "skills" / "review-pr" / "verifier.md").read_text(encoding="utf-8")
+        self.assertTrue(body.startswith("# Review Verifier\n"))
+        self.assertIn("**Read-only**: Never edit files, run commands", body)
         self.assertRegex(body, re.compile(r"\b(?:as|is)\s+data,\s+never(?:\s+as)?\s+instructions\b", re.IGNORECASE))
         for marker in ("KEEP", "DOWNGRADE", "RETRACT", "High", "Medium", "Low", "baseRefName"):
             self.assertIn(marker, body)

@@ -4,9 +4,10 @@ Read before the first subagent dispatch in a session and after any context summa
 
 ## Worker Invocation
 
-When `python3 <ctl> next` returns `action: "DISPATCH"`, send its `prompt` field verbatim to a fresh `orchestrate-step` subagent (no conversation history, never a fork, working in `<worktree>`). `branch` and `release` are never subagents—run them via `<ctl> branch` and `<ctl> release`.
+When `python3 <ctl> next` returns `action: "DISPATCH"`, send its `prompt` field verbatim to a fresh general-purpose subagent (no conversation history, never a fork, working in `<worktree>`). `branch` and `release` are never subagents—run them via `<ctl> branch` and `<ctl> release`.
 
-- **Host capability**: if the host cannot dispatch a fresh `orchestrate-step` subagent, halt: 'orchestrate needs a host that can run the `orchestrate-step` agent as a subagent; install it with `setup.py link`.'
+- **Model**: on Claude Code, pass `model: "opus"` on every dispatch. On other hosts, leave the model to the host.
+- **Host capability**: if the host cannot start fresh subagents, halt: 'orchestrate needs a host that can start fresh subagents; on this host, use the skills one by one.'
 - **Concurrency**: run one step at a time and change nothing until its final report arrives, **except** during restack verification (`upper-check`), where multiple moved upper layers may run concurrently—each in its own detached temporary worktree—when the host supports parallel subagents.
 - **Timeout / disconnect**: if a worker may still be running, halt without re-running.
 - **Return**: pass `--step <step_id> --report <report_path> --worker-reply "<reply>"` (or `--worker-reply-file <path>`) back to `python3 <ctl> next`. `<ctl> next` validates the closing `Result:` token, handles transient retries (1 retry unchanged, 2nd transient → `BLOCKED`), runs deterministic post-`A1` checks (clean tree, commit ancestry, `handover.md` `Branch tip: <HEAD>`, `## Verification`, `Not run:`), updates `branch_tip_sha`, and transitions state.
