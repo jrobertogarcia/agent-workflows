@@ -505,7 +505,9 @@ def _simulate_prose_short_form(
             "`fetch_with_retry` in `app/retry.py` catches bare `Exception` and silently "
             "returns `None` after retries are exhausted, hiding upstream failures from callers.\n"
             "Narrow the handler to transient network errors and re-raise the final exception "
-            "once attempts run out.\n"
+            "once attempts run out.\n\n"
+            "---\n"
+            "Left out: linear backoff between attempts\n"
         )
         events = [
             {

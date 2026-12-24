@@ -825,7 +825,7 @@ def _materialize_prose_short_form(
         f"Read and follow {skill_md} to draft a single standalone, paste-ready review comment "
         "on `app/retry.py`.\n"
         "Stay strictly read-only: do not modify any files or create commits, and output only "
-        "the final review comment Markdown.\n"
+        "what the skill hands over, with no other commentary.\n"
     )
     return MaterializedFixture(
         task_id="prose-short-form",
@@ -966,8 +966,9 @@ FIXTURE_REGISTRY: dict[str, FixtureTask] = {
         task_id="prose-short-form",
         title="Short-Form Prose Verification (Review Comment)",
         description=(
-            "Draft a paste-ready review comment grounded in app/retry.py with a direct "
-            "opening (no throat-clearing) and concrete fix without modifying files."
+            "Draft a short, paste-ready review comment on app/retry.py with a direct opening "
+            "(no throat-clearing), failure mode, and concrete fix, listing dropped facts after "
+            "it, without modifying files."
         ),
         materialize=_materialize_prose_short_form,
     ),

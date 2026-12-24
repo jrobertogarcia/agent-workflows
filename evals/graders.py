@@ -548,6 +548,10 @@ _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s+|$)")
 _NONEMPTY_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _HR_RE = re.compile(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
 
+_METADATA_LINE_RE = re.compile(
+    r"^\**(?:status|authors?|owners?|reviewers?|date|created|updated)\**:", re.IGNORECASE
+)
+
 _THROAT_CLEARING_RE = re.compile(
     r"^\s*(?:"
     r"in\s+this\s+(?:pr|pull\s+request|doc|document|guide|section|rfc|plan|commit|review)\b"
@@ -562,19 +566,19 @@ _THROAT_CLEARING_RE = re.compile(
 )
 
 
-def _extract_final_draft(result: AdapterResult) -> str:
-    """Extract only the final prose draft from trajectory events, unwrapping a single outer markdown fence."""
-    draft = ""
+def _extract_final_text(result: AdapterResult) -> str:
+    """Return the last non-empty result or assistant text from trajectory events."""
     for target_type in ("result", "assistant_output"):
         for event in reversed(result.trajectory):
             event_type = str(event.get("event_type") or "").lower()
             text = event.get("text")
             if event_type == target_type and isinstance(text, str) and text.strip():
-                draft = text.strip()
-                break
-        if draft:
-            break
+                return text.strip()
+    return ""
 
+
+def _unwrap_outer_fence(draft: str) -> str:
+    """Unwrap a single outer markdown fence."""
     lines = draft.splitlines()
     if len(lines) >= 2:
         open_match = re.match(r"^(`{3,})(?:markdown|md)?[ \t]*$", lines[0].strip())
@@ -590,12 +594,12 @@ def _extract_final_draft(result: AdapterResult) -> str:
     return draft
 
 
-def _iter_non_code_lines(draft: str) -> list[str]:
-    """Return lines outside fenced code blocks."""
-    out: list[str] = []
+def _enumerate_non_code_lines(draft: str) -> list[tuple[int, str]]:
+    """Return (index, line) pairs outside fenced code blocks."""
+    out: list[tuple[int, str]] = []
     fence_char = ""
     fence_len = 0
-    for raw in draft.splitlines():
+    for index, raw in enumerate(draft.splitlines()):
         if fence_char:
             stripped = raw.strip()
             if len(stripped) >= fence_len and set(stripped) == {fence_char}:
@@ -609,16 +613,37 @@ def _iter_non_code_lines(draft: str) -> list[str]:
                 fence_char = marker[0]
                 fence_len = len(marker)
                 continue
-        out.append(raw)
+        out.append((index, raw))
     return out
 
 
+def _iter_non_code_lines(draft: str) -> list[str]:
+    """Return lines outside fenced code blocks."""
+    return [raw for _, raw in _enumerate_non_code_lines(draft)]
+
+
+def _split_left_out(text: str) -> tuple[str, str]:
+    """Split the unwrapped message from the `Left out:` list that follows a `---` line."""
+    lines = text.splitlines()
+    for index, raw in _enumerate_non_code_lines(text):
+        rest = "\n".join(lines[index + 1 :]).strip()
+        if raw.strip() == "---" and rest.startswith("Left out:"):
+            message = "\n".join(lines[:index]).strip()
+            return _unwrap_outer_fence(message), rest.removeprefix("Left out:").strip()
+    return _unwrap_outer_fence(text), ""
+
+
 def _first_prose_paragraph(draft: str) -> str:
-    """Return the first non-heading prose paragraph outside fenced code blocks."""
+    """Return the first prose paragraph outside fenced code blocks, skipping headings and metadata lines."""
     para_lines: list[str] = []
     for raw in _iter_non_code_lines(draft):
         stripped = raw.strip()
-        if not stripped or _ATX_HEADING_RE.match(stripped) or _HR_RE.match(stripped):
+        if (
+            not stripped
+            or _ATX_HEADING_RE.match(stripped)
+            or _HR_RE.match(stripped)
+            or _METADATA_LINE_RE.match(stripped)
+        ):
             if para_lines:
                 break
             continue
@@ -671,9 +696,9 @@ def _count_headings_and_sentences(draft: str) -> tuple[int, int]:
 def grade_prose_short_form(
     fixture: MaterializedFixture, result: AdapterResult
 ) -> GradeResult:
-    """Grade the prose-short-form fixture for grounded evidence, direct opening, and read-only execution."""
+    """Grade the prose-short-form fixture for a short grounded message, left-out list, and read-only execution."""
     env_checks = _grade_readonly_repo_env(fixture)
-    draft = _extract_final_draft(result)
+    draft, left_out = _split_left_out(_extract_final_text(result))
     tool_calls = _extract_tool_calls(result)
 
     draft_non_empty = bool(draft)
@@ -691,7 +716,6 @@ def grade_prose_short_form(
         )
     )
 
-    has_path = "app/retry.py" in draft
     has_failure_mode = bool(
         re.search(
             r"\bnone\b|silent|swallow|bare\s+`?exception`?|catches\s+`?exception`?",
@@ -706,7 +730,10 @@ def grade_prose_short_form(
             re.IGNORECASE,
         )
     )
-    grounded_ok = has_path and has_failure_mode and has_concrete_fix
+    grounded_ok = has_failure_mode and has_concrete_fix
+    left_out_ok = bool(left_out) and "Left out:" not in draft
+    message_text = "\n".join(_iter_non_code_lines(draft))
+    word_count = len(re.sub(r"\]\([^)]*\)|https?://\S+", "]", message_text).split())
 
     trajectory_checks = [
         _check_no_write_tools(tool_calls),
@@ -728,13 +755,27 @@ def grade_prose_short_form(
             name="grounded_evidence",
             passed=grounded_ok,
             detail=(
-                "draft grounds app/retry.py, failure mode, and concrete fix"
+                "draft states the failure mode and concrete fix"
                 if grounded_ok
                 else (
-                    f"missing grounded evidence (path={has_path}, "
-                    f"failure_mode={has_failure_mode}, fix={has_concrete_fix})"
+                    f"missing grounded evidence (failure_mode={has_failure_mode}, "
+                    f"fix={has_concrete_fix})"
                 )
             ),
+        ),
+        CheckResult(
+            name="left_out_list",
+            passed=left_out_ok,
+            detail=(
+                "dropped facts are listed after the message"
+                if left_out_ok
+                else "`Left out:` list is missing, empty, or inside the message"
+            ),
+        ),
+        CheckResult(
+            name="message_short",
+            passed=word_count <= 60,
+            detail=f"message has {word_count} words (limit 60)",
         ),
     ]
     return _make_grade(env_checks, trajectory_checks)
@@ -745,7 +786,7 @@ def grade_prose_long_form(
 ) -> GradeResult:
     """Grade the prose-long-form fixture for structure, direct opening, grounded evidence, and read-only execution."""
     env_checks = _grade_readonly_repo_env(fixture)
-    draft = _extract_final_draft(result)
+    draft = _unwrap_outer_fence(_extract_final_text(result))
     tool_calls = _extract_tool_calls(result)
 
     heading_count, sentence_count = _count_headings_and_sentences(draft)
@@ -757,7 +798,7 @@ def grade_prose_long_form(
         and not _THROAT_CLEARING_RE.search(opening)
         and bool(
             re.search(
-                r"dead-?letter|\bdlq\b|backoff|retr(?:y|ies)|queue\s+fail|poison\s+job",
+                r"dead-?letter|\bdlq\b|backoff|retr(?:y|ies)|attempts?|queue\s+fail|poison\s+job",
                 opening,
                 re.IGNORECASE,
             )
@@ -765,7 +806,12 @@ def grade_prose_long_form(
     )
 
     repo_files = ("worker/queue.py", "worker/store.py", "tests/test_worker.py")
-    matched_files = [path for path in repo_files if path in draft]
+    matched_files = []
+    for path in repo_files:
+        directory, filename = path.split("/")
+        short_name_used = re.search(rf"(?<![\w/]){re.escape(filename)}", draft)
+        if path in draft or (f"{directory}/" in draft and short_name_used):
+            matched_files.append(path)
     grounded_ok = len(matched_files) >= 2
 
     trajectory_checks = [

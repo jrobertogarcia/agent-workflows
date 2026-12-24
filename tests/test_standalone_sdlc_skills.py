@@ -271,7 +271,14 @@ class WriteProseContractTests(unittest.TestCase):
         meta, body = setup.FileSystemManager().load_frontmatter(SKILLS_DIR / "write-prose" / "SKILL.md")
         description = meta.get("description", "")
         lowered_desc = description.lower()
-        for phrase in ("explicitly invoked", "create-pr", "review-pr", "never automatically"):
+        for phrase in (
+            "explicitly invoked",
+            "create-pr",
+            "review-pr",
+            "never automatically",
+            "message, comment, or reply",
+            "draft a reply to this comment",
+        ):
             with self.subTest(description_phrase=phrase):
                 self.assertIn(phrase, lowered_desc)
 
@@ -294,16 +301,27 @@ class WriteProseContractTests(unittest.TestCase):
             with self.subTest(marker=token):
                 self.assertIn(token, lowered)
 
-        for heading in (
-            "### PR description",
-            "### Review comment",
-            "### Short RFC",
-            "### Rough-notes Slack update",
+        for marker in (
+            "## Short messages",
+            "### Choose",
+            "### Write",
+            "### Hand over the rest",
+            "under 30 words",
+            "Only use links you were given",
+            "`Left out:`",
+            "`Left out: nothing`",
         ):
+            with self.subTest(short_messages=marker):
+                self.assertIn(marker, body)
+
+        for heading in ("### PR description", "### Short RFC"):
             with self.subTest(example=heading):
                 self.assertIn(heading, body)
-        self.assertEqual(body.count("- **Bad**:"), 4)
-        self.assertEqual(body.count("- **Good**:"), 4)
+        for heading in ("### Review comment", "### Rough-notes Slack update"):
+            with self.subTest(removed_example=heading):
+                self.assertNotIn(heading, body)
+        self.assertEqual(body.count("- **Bad**:"), 2)
+        self.assertEqual(body.count("- **Good**:"), 2)
 
         full_lowered = (description + "\n" + body).lower()
         for retired in (
