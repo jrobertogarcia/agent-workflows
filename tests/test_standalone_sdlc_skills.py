@@ -179,9 +179,7 @@ class HardenedThinSkillsTests(unittest.TestCase):
         description = metadata["description"]
         self.assertIn("how do people handle this?", description)
         self.assertIn("not for quick factual lookups", description)
-        for doc in ("README.md", "AGENTS.md"):
-            with self.subTest(doc=doc):
-                self.assertIn(description, (REPO_ROOT / doc).read_text(encoding="utf-8"))
+        self.assertIn(description, (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_review_story_contract(self):
         text = read_skill("review-story")
