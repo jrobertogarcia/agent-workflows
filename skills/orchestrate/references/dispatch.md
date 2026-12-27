@@ -4,7 +4,7 @@ Read before the first subagent dispatch in a session and after any context summa
 
 ## Worker Invocation
 
-When `python3 <ctl> next` returns `action: "DISPATCH"`, send its `prompt` field verbatim to a fresh general-purpose subagent (no conversation history, never a fork, working in `<worktree>`). `branch` and `release` are never subagents—run them via `<ctl> branch` and `<ctl> release`.
+When `python3 <ctl> next` returns `action: "DISPATCH"`, send its `prompt` field verbatim to a fresh general-purpose subagent (no conversation history, never a fork). The prompt names `<worktree>`; the worker may start in another folder, so do not rely on its starting folder. `branch` and `release` are never subagents—run them via `<ctl> branch` and `<ctl> release`.
 
 - **Model**: on Claude Code, pass `model: "opus"` on every dispatch. On other hosts, leave the model to the host.
 - **Host capability**: if the host cannot start fresh subagents, halt: 'orchestrate needs a host that can start fresh subagents; on this host, use the skills one by one.'

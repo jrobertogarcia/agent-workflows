@@ -13,7 +13,7 @@ Read on `close-out watch`. Extends `SKILL.md`. A Claude desktop scheduled task p
    Pass `--pr-states-json` on the first `next` only. `--branch ""` prevents an `AMBIGUOUS` halt when the checkout is on another run's branch.
 3. Report:
    - Each page as `<touchpoints>` says, headed `<repo>/<stack_name>`, with its Resume Line. If Jira could not be read, say so above the page and give the fallback: check those tickets by hand, or prepare again where Jira works by running `python3 <ctl> stack update --stack <stack_name> --phase CLOSE_OUT` in that repository and then `<stack_name> close-out` in a normal thread.
-   - Each run that was archived with no follow-ups, in one line.
+   - Each run that was archived with no follow-ups, in one line, with `<operations>`' worktree offer when it applies. Remove nothing without a reply.
    - Each run that blocked or halted, once, with its cause.
    - `unavailable` in one line: the count and the reasons.
    - Nothing ready: one line. If no run could be checked, say that instead.
