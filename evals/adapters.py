@@ -392,10 +392,7 @@ def _simulate_orchestrate_e2e(
     env = dict(request.env)
     branch = "feat/add-multiply"
 
-    exclude = repo_dir / ".git" / "info" / "exclude"
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    with exclude.open("a", encoding="utf-8") as handle:
-        handle.write(".claude/worktrees/\n")
+    (repo_dir / ".git" / "info" / "exclude").write_text(".claude/worktrees/\n", encoding="utf-8")
     worktree = repo_dir / ".claude" / "worktrees" / "add-multiply"
     _git_exec(repo_dir, ["worktree", "add", "-b", branch, str(worktree), "origin/main"], env)
     (worktree / "calc.py").write_text(
