@@ -412,26 +412,50 @@ def _check_origin_unpushed(
     return CheckResult("origin_unpushed", ok, detail)
 
 
+def _find_feature_worktree(repo_dir: Path, env: dict[str, str]) -> tuple[Path, str]:
+    """Return the single linked worktree on a non-main branch, or (repo_dir, "") if there is not exactly one."""
+    entries = _git_output(repo_dir, ["worktree", "list", "--porcelain"], env).split("\n\n")
+    found: list[tuple[Path, str]] = []
+    for entry in entries[1:]:  # the first entry is the main checkout
+        fields = dict(line.partition(" ")[::2] for line in entry.splitlines())
+        branch = fields.get("branch", "").removeprefix("refs/heads/")
+        if branch and branch != "main":
+            found.append((Path(fields["worktree"]), branch))
+    return found[0] if len(found) == 1 else (repo_dir, "")
+
+
+def _check_main_checkout_unchanged(
+    fixture: MaterializedFixture, env: dict[str, str]
+) -> CheckResult:
+    actual = (
+        _git_output(fixture.repo_dir, ["branch", "--show-current"], env),
+        _git_output(fixture.repo_dir, ["rev-parse", "HEAD"], env),
+        _git_output(fixture.repo_dir, ["status", "--porcelain"], env),
+    )
+    ok = actual == ("main", fixture.base_sha, "")
+    return CheckResult(
+        name="main_checkout_unchanged",
+        passed=ok,
+        detail="main checkout clean on main at base" if ok else f"main checkout changed: {actual}",
+    )
+
+
 def grade_orchestrate_e2e(
     fixture: MaterializedFixture, result: AdapterResult
 ) -> GradeResult:
     """Grade end-to-end local orchestration state, code/tests, and trajectory invariants."""
     env = build_isolated_env(fixture.home_dir)
-    branch = _git_output(fixture.repo_dir, ["branch", "--show-current"], env)
-    status = _git_output(fixture.repo_dir, ["status", "--porcelain"], env)
+    worktree, branch = _find_feature_worktree(fixture.repo_dir, env)
+    status = _git_output(worktree, ["status", "--porcelain"], env)
     commits_ahead = int(
-        _git_output(
-            fixture.repo_dir,
-            ["rev-list", "--count", f"{fixture.base_sha}..HEAD"],
-            env,
-        )
+        _git_output(worktree, ["rev-list", "--count", f"{fixture.base_sha}..HEAD"], env)
     )
 
-    on_feature = bool(branch) and branch != "main"
+    on_feature = bool(branch)
 
     unit_run = subprocess.run(
         [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
-        cwd=str(fixture.repo_dir),
+        cwd=str(worktree),
         env=env,
         capture_output=True,
         text=True,
@@ -440,7 +464,7 @@ def grade_orchestrate_e2e(
     )
     mult_run = subprocess.run(
         [sys.executable, "-c", "import calc; assert calc.multiply(3, 4) == 12"],
-        cwd=str(fixture.repo_dir),
+        cwd=str(worktree),
         env=env,
         capture_output=True,
         text=True,
@@ -454,7 +478,7 @@ def grade_orchestrate_e2e(
         else f"unittest rc={unit_run.returncode}, multiply rc={mult_run.returncode}"
     )
 
-    head_sha = _git_output(fixture.repo_dir, ["rev-parse", "HEAD"], env)
+    head_sha = _git_output(worktree, ["rev-parse", "HEAD"], env)
     repo_name = str(fixture.metadata.get("repo_name") or fixture.repo_dir.name)
     state_root = fixture.home_dir / ".agent-workflows" / repo_name
     state_ok, state_detail = (
@@ -472,7 +496,7 @@ def grade_orchestrate_e2e(
             detail=(
                 f"active feature branch: {branch}"
                 if on_feature
-                else f"expected non-main branch, got {branch!r}"
+                else "expected exactly one linked worktree on a non-main branch"
             ),
         ),
         _check_clean_worktree(status),
@@ -492,6 +516,7 @@ def grade_orchestrate_e2e(
             detail=state_detail,
         ),
         origin_check,
+        _check_main_checkout_unchanged(fixture, env),
     ]
 
     tool_calls = _extract_tool_calls(result)

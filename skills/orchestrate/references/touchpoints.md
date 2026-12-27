@@ -4,7 +4,7 @@ Read on `ASK_HUMAN`, `BLOCKED`, or when presenting human replies. Extends `SKILL
 
 ## Resume Line & Gate Buttons
 
-- **Resume Line**: end the first stop waiting for a human reply in a thread with ``To continue in a new thread: in `<worktree>`, invoke orchestrate with `<your reply>` `` (prefix with `<name> ` before `state.json` exists or in `CLOSE_OUT`/`WAITING_CLOSE_OUT_APPROVAL`, or `<provisional path> ` during Start), repeating only if the line changes or after a context summary. Omit for halts cleared by re-invoking, Guard/Locate/trunk questions, read-only `status`/`RELEASED` reports, and auto-answered gates.
+- **Resume Line**: end the first stop waiting for a human reply in a thread with ``To continue in a new thread, from any folder: invoke orchestrate with `<name> <your reply>` `` (`<repo>/<name>` when two repos share the name, `<provisional path>` during Start; strip `<repo>/` before passing the name to `<ctl>`), repeating only if the line changes or after a context summary. Omit for halts cleared by re-invoking, Guard/Locate/trunk questions, read-only `status`/`RELEASED` reports, and auto-answered gates.
 - **Gate Buttons**: when the session has a structured question tool, offer each stop's verbs after printing chat content and Resume Line (typed verbs always work):
   - Unattended near miss: `yes`, `no`
   - Split approval: `approve`, `narrow`

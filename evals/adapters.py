@@ -392,15 +392,17 @@ def _simulate_orchestrate_e2e(
     env = dict(request.env)
     branch = "feat/add-multiply"
 
-    _git_exec(repo_dir, ["checkout", "-b", branch], env)
-    (repo_dir / "calc.py").write_text(
+    (repo_dir / ".git" / "info" / "exclude").write_text(".claude/worktrees/\n", encoding="utf-8")
+    worktree = repo_dir / ".claude" / "worktrees" / "add-multiply"
+    _git_exec(repo_dir, ["worktree", "add", "-b", branch, str(worktree), "origin/main"], env)
+    (worktree / "calc.py").write_text(
         "def add(a: int, b: int) -> int:\n"
         "    return a + b\n\n\n"
         "def multiply(a: int, b: int) -> int:\n"
         "    return a * b\n",
         encoding="utf-8",
     )
-    (repo_dir / "tests" / "test_calc.py").write_text(
+    (worktree / "tests" / "test_calc.py").write_text(
         "import unittest\n\n"
         "from calc import add, multiply\n\n\n"
         "class TestCalc(unittest.TestCase):\n"
@@ -410,10 +412,10 @@ def _simulate_orchestrate_e2e(
         "        self.assertEqual(multiply(3, 4), 12)\n",
         encoding="utf-8",
     )
-    _git_exec(repo_dir, ["add", "calc.py", "tests/test_calc.py"], env)
-    _git_exec(repo_dir, ["commit", "-m", "feat(calc): add multiply with unit tests"], env)
-    head_sha = _git_exec(repo_dir, ["rev-parse", "HEAD"], env)
-    base_sha = _git_exec(repo_dir, ["rev-parse", "main"], env)
+    _git_exec(worktree, ["add", "calc.py", "tests/test_calc.py"], env)
+    _git_exec(worktree, ["commit", "-m", "feat(calc): add multiply with unit tests"], env)
+    head_sha = _git_exec(worktree, ["rev-parse", "HEAD"], env)
+    base_sha = _git_exec(worktree, ["rev-parse", "main"], env)
 
     state_root = home_dir / ".agent-workflows" / repo_dir.name
     stack_dir = state_root / "stacks" / "add-multiply"

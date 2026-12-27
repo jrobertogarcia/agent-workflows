@@ -172,6 +172,7 @@ class ReplayFixture:
         *,
         now: str | None = None,
         worktree: Path | None = None,
+        cwd: Path | None = None,
         expected_rc: int | None = None,
     ) -> tuple[int, dict[str, Any]]:
         cmd = [
@@ -191,7 +192,7 @@ class ReplayFixture:
         env["STUB_GH_LOG"] = str(self.gh_log)
         env["STUB_GH_DB"] = str(self.gh_db)
 
-        res = _run(cmd, cwd=worktree or self.work, env=env)
+        res = _run(cmd, cwd=cwd or worktree or self.work, env=env)
         try:
             payload = json.loads(res.stdout) if res.stdout.strip() else {}
         except json.JSONDecodeError as exc:
@@ -1339,6 +1340,133 @@ class TestCtlNextRouterReplay(unittest.TestCase):
         )
         self.assertEqual(rc, 3)
         self.assertEqual(halt_out["action"], "HALT")
+
+    def _make_main_checkout_dirty_and_behind(self) -> str:
+        """Move origin/main ahead of a dirty main checkout; return the new trunk SHA."""
+        fx = self.fx
+        other = fx.root / "other"
+        fx.git(["clone", str(fx.origin), str(other)], cwd=fx.root)
+        fx.git(["config", "user.name", "Test Bot"], cwd=other)
+        fx.git(["config", "user.email", "test@example.com"], cwd=other)
+        fx.git(["config", "commit.gpgsign", "false"], cwd=other)
+        latest = fx.commit_file("new.txt", "new\n", "feat: move trunk ahead", cwd=other)
+        fx.git(["push", "origin", "main"], cwd=other)
+        (fx.work / "README.md").write_text("# Uncommitted edit\n", encoding="utf-8")
+        (Path(fx.git_common_dir()) / "info" / "exclude").write_text(".claude/worktrees/\n", encoding="utf-8")
+        return latest
+
+    def _main_checkout_state(self) -> tuple[str, str, str, str]:
+        fx = self.fx
+        return (
+            fx.rev_parse("HEAD"),
+            fx.git(["branch", "--show-current"]),
+            fx.git(["status", "--porcelain"]),
+            (fx.work / "README.md").read_text(encoding="utf-8"),
+        )
+
+    def test_follow_up_brief_starts_in_a_fresh_worktree(self) -> None:
+        fx = self.fx
+        outside = fx.root / "outside"
+        outside.mkdir()
+        latest = self._make_main_checkout_dirty_and_behind()
+        before = self._main_checkout_state()
+        brief = fx.state_root / "stacks" / ".start.brief1"
+        brief.mkdir(parents=True)
+        (brief / "requirements.md").write_text("Document the hello helper.\n", encoding="utf-8")
+
+        worktree = fx.work / ".claude" / "worktrees" / "brief"
+        fx.git(["fetch", "origin", "main"])
+        fx.git(["worktree", "add", "--detach", str(worktree), "origin/main"])
+        fx.git(["remote", "set-head", "origin", "main"])
+
+        _, start = fx.ctl(
+            ["next", "--provisional", str(brief)],
+            now="2026-06-01T00:00:00Z",
+            worktree=worktree,
+            cwd=outside,
+            expected_rc=0,
+        )
+        self.assertEqual(start["step_id"], "plan")
+        self.assertIn(f"Work only in {worktree}", start["prompt"])
+        (brief / "plan.md").write_text("# Plan\n## Goal\nDocument hello.\n", encoding="utf-8")
+
+        _, gate = fx.ctl(
+            [
+                "next",
+                "--provisional",
+                str(brief),
+                "--step",
+                "plan",
+                "--worker-reply",
+                f"Report: {start['report_path']}\nSummary: Plan ready\nEscalation: none\n"
+                "Branch: docs/follow-up\nOpen items: 0\nResult: READY",
+            ],
+            now="2026-06-01T00:01:00Z",
+            worktree=worktree,
+            cwd=outside,
+            expected_rc=0,
+        )
+        self.assertEqual(gate["phase"], "WAITING_PLAN_APPROVAL")
+        self.assertEqual(fx.git(["branch", "--show-current"], cwd=worktree), "docs/follow-up")
+        self.assertEqual(fx.rev_parse("HEAD", cwd=worktree), latest)
+        self.assertEqual(self._main_checkout_state(), before)
+
+    def test_run_from_outside_the_repo_leaves_the_main_checkout_unchanged(self) -> None:
+        fx = self.fx
+        outside = fx.root / "outside"
+        outside.mkdir()
+        latest = self._make_main_checkout_dirty_and_behind()
+        before = self._main_checkout_state()
+        self.assertNotEqual(before[0], latest)
+
+        worktree = fx.work / ".claude" / "worktrees" / "hello"
+        fx.git(["fetch", "origin", "main"])
+        fx.git(["worktree", "add", "--detach", str(worktree), "origin/main"])
+        record = f"{worktree}\ncreated\n"
+
+        def ctl(args: list[str], minute: int) -> dict[str, Any]:
+            _, payload = fx.ctl(
+                args, now=f"2026-06-01T00:0{minute}:00Z", worktree=worktree, cwd=outside, expected_rc=0
+            )
+            return payload
+
+        start = ctl(["next", "--trunk", "main", "--requirement", "Add hello helper module."], 0)
+        self.assertEqual(start["step_id"], "plan")
+        self.assertIn(f"Work only in {worktree}", start["prompt"])
+        prov = Path(start["provisional_path"])
+        (prov / "worktree.txt").write_text(record, encoding="utf-8")
+        (prov / "plan.md").write_text("# Plan\n## Goal\nAdd hello.py.\n", encoding="utf-8")
+
+        gate = ctl(
+            [
+                "next",
+                "--provisional",
+                str(prov),
+                "--step",
+                "plan",
+                "--worker-reply",
+                f"Report: {start['report_path']}\nSummary: Plan ready\nEscalation: none\n"
+                "Branch: feat/hello-helper\nOpen items: 0\nResult: READY",
+            ],
+            1,
+        )
+        self.assertEqual(gate["phase"], "WAITING_PLAN_APPROVAL")
+        stack = gate["stack_name"]
+        self.assertEqual(fx.git(["branch", "--show-current"], cwd=worktree), "feat/hello-helper")
+        self.assertEqual(fx.rev_parse("HEAD", cwd=worktree), latest)
+        self.assertEqual(
+            (fx.state_root / "stacks" / stack / "worktree.txt").read_text(encoding="utf-8"), record
+        )
+
+        approved = ctl(["next", "--stack", stack, "--human-reply", "approve"], 2)
+        self.assertEqual(approved["step_id"], "A1")
+        self.assertIn(f"Work only in {worktree}, on branch feat/hello-helper.", approved["prompt"])
+
+        archived = ctl(["archive", "--stack", stack], 3)
+        self.assertEqual(
+            (Path(archived["archive_dir"]) / "stack" / "worktree.txt").read_text(encoding="utf-8"), record
+        )
+        self.assertEqual(self._main_checkout_state(), before)
 
 
 if __name__ == "__main__":

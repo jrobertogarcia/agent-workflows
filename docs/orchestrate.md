@@ -34,6 +34,9 @@ Constraints: <scope limits, standards, things not to touch>
 Stack name: <optional; default is the ticket key or a slug of the title>
 ```
 
+* **Any folder**: Start from any folder, such as one that holds all your repositories. `orchestrate` works out the repository from the requirement, its links or ticket, and your local clones, and says which one it chose and why. It asks when that is unclear or the work spans several repositories, even in an unattended run, and stops when the repository is not cloned.
+* **Fresh code**: Before planning, it fetches the remote default branch and creates a worktree at that commit under the repository's `.claude/worktrees/`. If you start in a linked worktree of that repository with no changes or commits of its own, it updates and uses that one. If the fetch fails, it stops.
+* **Main checkout**: Its files, branch, and uncommitted work never change. If `.claude/worktrees/` is not ignored, `orchestrate` adds it to the clone's local `.git/info/exclude`.
 * Add `stacked` or `full` to opt into the escalated path directly.
 * To run without pausing at routine approvals, start with `/orchestrate unattended` instead (see [Unattended Mode](#unattended-mode)).
 
@@ -49,7 +52,7 @@ Where the host has a structured question tool, gates show their verbs as buttons
 | **Plan approval** (each layer) | Short summary (scope, risks, open questions), link to `plan.md`, and Settled / Needs you lists. No code is written before approval. | `approve` (accepts each Needs you item's recommended option), or give feedback for a revised plan. |
 | **Release approval** (each layer) | Diff summary, review verdict, numbered findings (each with recommended action and tier), handover, and PR title/body. | `approve` (opens the PR), `redraft` (with feedback to change PR text only), `fix 3, 5` (fixes listed findings at the highest of their tiers), or `fix small: …` / `fix large: …` (untagged feedback is `small`). |
 | **BLOCKED** | Reported cause of the halt. | `fix` (with direction; takes `small:` / `large:` once plan is approved), `re-plan` (with optional feedback), `retry` (re-run failed step unchanged), or `adopt` (accept branch as-is / clear moved-tip halt). |
-| **Any time** | Active run or leftover story-review folder. | `abandon` (drops run state, keeps branches and PRs) or `abandon <path>` (deletes a leftover story-review folder). |
+| **Any time** | Active run or leftover story-review folder. | `abandon` (drops run state, keeps branches and PRs, and removes the worktree `orchestrate` created only if it holds no work) or `abandon <path>` (deletes a leftover story-review folder). |
 
 ### Release Approval Details
 
@@ -81,8 +84,9 @@ Start a fresh run with `/orchestrate unattended <requirement>` (any case; `$orch
 
 ## Resuming Across Threads
 
-Invoke `orchestrate` again in the run's worktree, on the layer's branch, with the stack name before a branch exists, or with its provisional path during story review.
+Invoke `orchestrate` again from any folder with the stack name, or with its provisional path until the plan or story review is done. It continues in the run's own repository and worktree and never starts a new one. In the run's worktree, on the layer's branch, you can leave the name out.
 
+* If two repositories have a run with the same name, use `<repo>/<name>`.
 * The first stop in a thread that waits for your reply ends with the resume command, and so does any stop where it changes.
 * Text after that command is treated as your reply, so you can move to a new thread at any stop: the state folder holds every identifier, answer, and ruling, and the old thread holds nothing more.
 * Use one thread per stack at a time.
@@ -94,7 +98,8 @@ Invoke `orchestrate` again in the run's worktree, on the layer's branch, with th
 
 ### Addressing Review Comments (`address` / `reopen`)
 
-* **`address <PR number>`** (with that open PR's branch checked out) or **`reopen`** (on a released layer) fetches the review, triages each comment (action, `small` or `large` tier, and other instances of the same mistake), shows what each reply runs and skips, and stops.
+* **`address <PR number or URL>`** (from any folder) or **`reopen`** (on a released layer) fetches the review, triages each comment (action, `small` or `large` tier, and other instances of the same mistake), shows what each reply runs and skips, and stops.
+* `address` works in a linked worktree on the pull request's branch, creating one if needed. If your main checkout has that branch, it asks you to switch it away first.
 * It does not rebase onto a moved trunk; rebase by hand per [Stack Maintenance](stack-maintenance.md).
 * Reply `fix 2, 4`, tagged feedback, or `adopt` when nothing needs code (`adopt` with nothing changed only drafts replies; otherwise it runs the full implementation loop).
 * A small fix runs the short fix path, and Release approval lists that round's commits. Draft replies in `replies.md` are shown at Release approval; post them yourself after release.
@@ -114,7 +119,8 @@ Once every pull request has merged or closed, invoke `orchestrate` with `<name> 
    * `approve C2, C4`: Runs only those items and finishes.
    * `skip`: Finishes without running any items.
    * Any other text asks again.
-4. Repo edits become a brief for a new run, comments/chat messages are drafts for you to post, and merged local branches are deleted only when approved. State folders are then archived.
+4. Repo edits become a brief for a new run, which you start from any folder by invoking `orchestrate` with the brief's path; it gets a fresh worktree like any other new run. Comments/chat messages are drafts for you to post, and merged local branches are deleted only when approved. State folders are then archived.
+5. If `orchestrate` created the run's worktree, the final report offers to remove it and lists any ignored files that would go with it. It removes the worktree only when you say yes and no work would be lost. It never removes a worktree it did not create.
 
 **Automatic close-out watch (Claude desktop app only)**: A scheduled task can find newly finished runs, prepare the close-out page, and stop for approval. Enable it with `ctl.py watch enable` and a scheduled task, and pause the task to turn it off; see [watch.md](../skills/orchestrate/references/watch.md#setup) for setup steps and first-run checks. `<name> close-out` still works on every host.
 

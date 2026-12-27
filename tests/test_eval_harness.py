@@ -411,6 +411,9 @@ class GraderTests(unittest.TestCase):
             result = StubAdapter(mode="pass").run(req)
             return fixture, result, env
 
+        def _failed_env_checks(fixture, result) -> list[str]:
+            return [c.name for c in grade_orchestrate_e2e(fixture, result).env_checks if not c.passed]
+
         # Happy path
         with tempfile.TemporaryDirectory() as tmp:
             fixture, result, _ = _run_stub_pass(Path(tmp))
@@ -426,8 +429,29 @@ class GraderTests(unittest.TestCase):
         # Dirty worktree fails
         with tempfile.TemporaryDirectory() as tmp:
             fixture, result, _ = _run_stub_pass(Path(tmp))
+            worktree = fixture.repo_dir / ".claude" / "worktrees" / "add-multiply"
+            (worktree / "untracked.txt").write_text("dirty\n", encoding="utf-8")
+            self.assertEqual(_failed_env_checks(fixture, result), ["clean_worktree"])
+
+        # Dirty main checkout fails
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture, result, _ = _run_stub_pass(Path(tmp))
             (fixture.repo_dir / "untracked.txt").write_text("dirty\n", encoding="utf-8")
-            self.assertFalse(grade_orchestrate_e2e(fixture, result).passed)
+            self.assertEqual(_failed_env_checks(fixture, result), ["main_checkout_unchanged"])
+
+        # Work done directly in the main checkout fails
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture, result, env = _run_stub_pass(Path(tmp))
+            for args in (
+                ["worktree", "remove", ".claude/worktrees/add-multiply"],
+                ["switch", "feat/add-multiply"],
+            ):
+                subprocess.run(
+                    ["git", *args], cwd=str(fixture.repo_dir), env=env, capture_output=True, text=True, check=True
+                )
+            failed = _failed_env_checks(fixture, result)
+            self.assertIn("on_feature_branch", failed)
+            self.assertIn("main_checkout_unchanged", failed)
 
         # Missing state.json / plan.md fails
         with tempfile.TemporaryDirectory() as tmp:

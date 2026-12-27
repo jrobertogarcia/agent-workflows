@@ -186,6 +186,16 @@ class OrchestrateContractInvariantsTests(unittest.TestCase):
         self.assertIn("vacuous resolve failure", boot_text)
         self.assertIn("vacuous resolve failure", touchpoints_text)
 
+    def test_worktree_record_and_target_repo_rules_documented(self) -> None:
+        worker = ORCHESTRATE_DIR / "worker.md"
+        for path in (SKILL_MD, REFS_DIR / "boot.md", REFS_DIR / "operations.md", worker):
+            with self.subTest(file=path.name):
+                self.assertIn("worktree.txt", path.read_text(encoding="utf-8"))
+        self.assertIn(".claude/rules/", worker.read_text(encoding="utf-8"))
+        for path in (*_all_prose_files(), worker):
+            with self.subTest(file=path.name):
+                self.assertNotIn("worktree remove --force", path.read_text(encoding="utf-8"))
+
     def test_resolve_open_items_and_review_branch_contracts_updated(self) -> None:
         resolve_skill = (ROOT / "skills" / "resolve-open-items" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("in-thread sequential research", resolve_skill)
