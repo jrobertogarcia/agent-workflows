@@ -119,7 +119,7 @@ Once every pull request has merged or closed, invoke `orchestrate` with `<name> 
    * `approve C2, C4`: Runs only those items and finishes.
    * `skip`: Finishes without running any items.
    * Any other text asks again.
-4. Repo edits become a brief for a new run, comments/chat messages are drafts for you to post, and merged local branches are deleted only when approved. State folders are then archived.
+4. Repo edits become a brief for a new run, which you start from any folder by invoking `orchestrate` with the brief's path; it gets a fresh worktree like any other new run. Comments/chat messages are drafts for you to post, and merged local branches are deleted only when approved. State folders are then archived.
 5. If `orchestrate` created the run's worktree, the final report offers to remove it and lists any ignored files that would go with it. It removes the worktree only when you say yes and no work would be lost. It never removes a worktree it did not create.
 
 **Automatic close-out watch (Claude desktop app only)**: A scheduled task can find newly finished runs, prepare the close-out page, and stop for approval. Enable it with `ctl.py watch enable` and a scheduled task, and pause the task to turn it off; see [watch.md](../skills/orchestrate/references/watch.md#setup) for setup steps and first-run checks. `<name> close-out` still works on every host.
